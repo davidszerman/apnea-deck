@@ -19,6 +19,11 @@ services:
     #   APNEA_DECK_SMTP_USER: user
     #   APNEA_DECK_SMTP_PASSWORD: ${SMTP_PASSWORD}
     #   APNEA_DECK_SMTP_FROM: apnea@example.org
+    # Optional sign-in with an identity provider, also needs APNEA_DECK_URL
+    #   APNEA_DECK_OIDC_ISSUER: https://auth.example.org/application/o/apnea-deck/
+    #   APNEA_DECK_OIDC_CLIENT_ID: client-id
+    #   APNEA_DECK_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
+    #   APNEA_DECK_OIDC_NAME: Authentik
     volumes:
       # Create this folder first and give it to user 1000 (see README)
       - ./data:/data

@@ -16,6 +16,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Print and export**: PDF or Word, to bring a paper copy to the pool.
 - **Duplicate** an existing session to prepare the next one.
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
+- **Optional OIDC sign-in**: with accounts, use an identity provider such as Authentik in addition to passwords.
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 
@@ -63,6 +64,7 @@ Everything is stored in `data/apnea-deck.db`. Include this folder in your backup
 | `APNEA_DECK_ACCOUNTS` | off | `1` turns accounts on |
 | `APNEA_DECK_REGISTRATION` | `approval` | Who can create an account: `open`, `approval` or `closed` |
 | `APNEA_DECK_SMTP_HOST` | empty | Mail server for the account e-mails, see [below](#account-e-mails) |
+| `APNEA_DECK_OIDC_ISSUER` | empty | Identity provider, see [below](#sign-in-with-oidc) |
 
 ## Accounts
 
@@ -94,6 +96,7 @@ Accounts are off by default. When they are on, each account has its own sessions
 - **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and session dates are never public. The administrator can hide someone else's public session, without changing or deleting it.
 - **Templates**: session templates and saved exercises are private to each account. The administrator can offer their own to everyone, including people without an account, and hide the ones provided with the app. The instructor's name is not included.
 - **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. With [account e-mails](#account-e-mails), people can also receive a link themselves. The administrator runs the command of step 3 again for their own account.
+- **Removing access**: a device stays signed in for 180 days, renewed as it is used. “Deactivate”, in “Manage accounts”, signs the account out of all its devices. Nothing is erased, its public sessions stay visible, and “Reactivate” restores access.
 - **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
 - **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.
 - **Going back to a version without accounts** would show everyone's sessions to everyone. Restore the backup instead.
@@ -120,6 +123,31 @@ Off by default. The app can use an existing SMTP server to tell people that thei
 - **Links**: a forgotten password link works once, for 1 hour. The administrator never receives one: they use the command on the server.
 - **If the mail server is down**, the app keeps working, and the administrator can still copy a password link by hand.
 - **Limits**: 5 password e-mails per hour for each account, 5 confirmations per day for each account and each address, and 100 of these e-mails per hour in total.
+
+## Sign in with OIDC
+
+Off by default. People can sign in with an existing OpenID Connect provider, such as Authentik, in addition to the username and password. It needs accounts.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APNEA_DECK_URL` | empty | Public address of the app, in HTTPS. The same as for the e-mails |
+| `APNEA_DECK_OIDC_ISSUER` | empty | Issuer address of the provider, in HTTPS. Empty: no OIDC |
+| `APNEA_DECK_OIDC_CLIENT_ID` | empty | Client identifier |
+| `APNEA_DECK_OIDC_CLIENT_SECRET` | empty | Client secret. Keep it out of any public repository |
+| `APNEA_DECK_OIDC_NAME` | `SSO` | Name shown on the button, 40 characters at most |
+
+1. At the provider, create a confidential client. Its redirect address is `APNEA_DECK_URL` followed by `/oidc/callback`, for example `https://apnea.example.org/oidc/callback`. Do not turn on the encryption of the tokens.
+2. Set these variables and restart. The app does not start if they are incomplete, and says why.
+3. Sign in with your password, open “My account” and tap “Link to…”. The administrator account is still created by the command on the server.
+
+- **Existing accounts** are linked by hand, with their password. They are never matched by name.
+- **New people** choose a nickname, then follow `APNEA_DECK_REGISTRATION` like everyone else. With `closed`, only accounts that are already linked can sign in this way.
+- **What is kept**: the address of the provider and its technical identifier for the person. The app does not ask for the e-mail address or the name.
+- **Accounts without a password**: an account created this way has none. The administrator can send a password link, which is needed before unlinking the account, adding an e-mail address, or changing provider.
+- **Changing provider**, or how it identifies people (the “subject mode” in Authentik), breaks the links. Everyone signs in with their password and links their account again.
+- **If the provider is down**, the app keeps working, and so do passwords and devices already signed in.
+- **Blocking someone at the provider** does not sign them out of the app: deactivate their account too. Signing out of the app does not sign out of the provider.
+- **If signing in fails**, `docker logs apnea-deck` gives the reason.
 
 ## Development
 

@@ -13,6 +13,19 @@ from pathlib import Path
 USER, SECRET = "sender", "smtp secret"
 
 
+def certificate(folder):
+    """A certificate for localhost, and the TLS context of a server that uses it."""
+    folder = Path(folder)
+    path = folder / "certificate.pem"
+    subprocess.run(
+        ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
+         "-addext", "subjectAltName=DNS:localhost", "-keyout", folder / "key.pem", "-out", path],
+        check=True, capture_output=True)
+    context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
+    context.load_cert_chain(path, folder / "key.pem")
+    return path, context
+
+
 class Session(socketserver.StreamRequestHandler):
     def say(self, line):
         self.wfile.write(line.encode() + b"\r\n")
@@ -66,14 +79,7 @@ class FakeSmtp(socketserver.ThreadingTCPServer):
     allow_reuse_address = daemon_threads = True
 
     def __init__(self, folder, implicit=False):
-        folder = Path(folder)
-        self.certificate = folder / "certificate.pem"
-        subprocess.run(
-            ["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2", "-subj", "/CN=localhost",
-             "-addext", "subjectAltName=DNS:localhost", "-keyout", folder / "key.pem", "-out", self.certificate],
-            check=True, capture_output=True)
-        self.context = ssl.create_default_context(ssl.Purpose.CLIENT_AUTH)
-        self.context.load_cert_chain(self.certificate, folder / "key.pem")
+        self.certificate, self.context = certificate(folder)
         self.implicit, self.delay, self.secret, self.received = implicit, 0, SECRET, []
         super().__init__(("127.0.0.1", 0), Session)
         threading.Thread(target=self.serve_forever, daemon=True).start()

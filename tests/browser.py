@@ -1,4 +1,4 @@
-"""Browser test: two phones, synchronisation, offline use, accounts and e-mails.
+"""Browser test: two phones, synchronisation, offline use, accounts, e-mails and identity provider.
 Needs Playwright: pip install playwright && playwright install chromium
 Run with: python tests/browser.py"""
 import json
@@ -15,6 +15,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
+from fake_oidc import FakeProvider
 from fake_smtp import FakeSmtp
 
 URL = "http://localhost:8765"
@@ -1003,10 +1004,138 @@ def mails():
             server.wait()
 
 
+def identity_provider():
+    url = "http://localhost:8768"
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as keys, sync_playwright() as p:
+        provider = FakeProvider(keys)
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8768", **provider.settings(url)}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(locale="fr-FR"):
+                context = browser.new_context(viewport={"width": 384, "height": 800}, locale=locale, ignore_https_errors=True)
+                context.set_default_timeout(15000)
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=f"{os.environ['SHOTS']}/{name}.png", full_page=True)
+
+            def manage(page):
+                ready(page, url)
+                page.click("text=Compte : david")
+                page.click("text=Gérer les comptes")
+
+            # The administrator signs in with a password, then links the account
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            david = phone()
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            david.click("text=Compte : david")
+            shot(david, "account")
+            david.click("text=Relier à Authentik")
+            david.fill("#mdp-current", "wrong password")
+            david.click("button[type=submit]")
+            david.wait_for_selector("text=Identifiant ou mot de passe incorrect.")
+            david.fill("#mdp-current", "david's password")
+            shot(david, "link")
+            david.click("button[type=submit]")
+            david.wait_for_selector("text=Compte relié à Authentik.")
+            assert "oidc" not in david.url
+            shot(david, "linked")
+
+            # Someone new, in English. A name that is taken does not lose the sign-in
+            provider.person = "person-2"
+            bob = phone("en-GB")
+            ready(bob, url)
+            bob.click("text=Sign in")
+            shot(bob, "sign-in")
+            bob.click("text=Continue with Authentik")
+            bob.wait_for_selector("text=First sign-in with Authentik. Choose the nickname for your account.")
+            shot(bob, "nickname")
+            bob.fill("#nom", "david")
+            bob.click("button[type=submit]")
+            bob.wait_for_selector("text=This username is taken.")
+            bob.fill("#nom", "bob")
+            bob.click("button[type=submit]")
+            bob.wait_for_selector("text=Account created. You can sign in once")
+
+            def bob_signs_in():
+                ready(bob, url)
+                bob.click("button:text-is('Sign in')")
+                bob.click("text=Continue with Authentik")
+
+            bob_signs_in()
+            bob.wait_for_selector("text=This account is waiting for the administrator to activate it.")
+            manage(david)
+            david.locator(".carte", has_text="bob").locator("text=Activer").click()
+            david.wait_for_selector(".carte:has-text('bob') >> text=Désactiver")
+            shot(david, "manage")
+            bob_signs_in()
+            bob.click("text=Account: bob")
+            assert bob.locator("text=Change the password").count() == 0, "There is none to change"
+            bob.click("text=Unlink from Authentik")
+            bob.wait_for_selector("text=Ask the administrator for a password link first")
+            shot(bob, "no-password")
+
+            # Signed in, the phone works without a network and without the provider
+            bob.context.set_offline(True)
+            bob.click("text=‹ Back")
+            bob.click("text=New session")
+            bob.locator("button", has_text="tatic").first.click()
+            bob.click("text=Empty session")
+            bob.fill("#ti", "Offline")
+            bob.wait_for_timeout(300)
+            bob.context.set_offline(False)
+            ready(bob, url)
+            sent(bob)
+
+            # Deactivated: signed out, but the phone keeps its sessions
+            david.click("text=Désactiver")
+            david.click("text=Désactiver ce compte, sûr ?")
+            david.wait_for_selector(".carte:has-text('bob') >> text=Désactivé")
+            assert david.locator("text=Refuser").count() == 0, "It would delete the account"
+            shot(david, "deactivated")
+            bob_signs_in()
+            bob.wait_for_selector("text=This account is deactivated. Contact the administrator.")
+            ready(bob, url)
+            assert any("Offline" in t for t in bob.locator(".ligne").all_inner_texts())
+            david.click("text=Réactiver")
+            david.wait_for_selector(".carte:has-text('bob') >> text=Désactiver")
+            bob_signs_in()
+            bob.wait_for_selector("text=Account: bob")
+
+            # The person gives up at the provider, then the administrator removes the link
+            provider.person = None
+            visitor = phone()
+            ready(visitor, url)
+            visitor.click("text=Se connecter")
+            visitor.click("text=Continuer avec Authentik")
+            visitor.wait_for_selector("text=La connexion avec Authentik n'a pas abouti. Réessayez, ou utilisez votre mot de passe.")
+            david.click("text=‹ Retour")
+            david.click("text=Ne plus relier à Authentik")
+            david.click("button:text-is('Sûr ?')")
+            david.wait_for_selector("button:text-is('Relier à Authentik')")
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def main():
     # Separate servers and browsers, so they run at the same time
-    with ProcessPoolExecutor(3) as pool:
-        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails)]:
+    with ProcessPoolExecutor(4) as pool:
+        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider)]:
             job.result()
     print("OK")
 

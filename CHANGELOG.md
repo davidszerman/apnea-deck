@@ -8,6 +8,9 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - Optional account e-mails through an existing SMTP server, off by default: account created, account activated, forgotten password, and a notice to the administrator when an account is waiting. A test button is in “Manage accounts”. (#13)
 - Optional e-mail address for each account, confirmed through a link, visible to its owner and the administrator only, and never kept on the phone. (#13)
+- Optional sign-in with an OpenID Connect provider such as Authentik, off by default, in addition to the password. People choose a nickname the first time, and an existing account is linked by hand from “My account”. Only the provider's address and a technical identifier are kept. (#6)
+- `APNEA_DECK_OIDC_*` settings. The app does not start if they are incomplete, but it starts when the provider is down. (#6)
+- The administrator can deactivate an account and reactivate it later, with or without OIDC. Nothing is erased, its devices are signed out, and its public sessions stay visible. (#6)
 - `APNEA_DECK_URL` and `APNEA_DECK_SMTP_*` settings. The app does not start if they are incomplete. (#13)
 - “Distances (dynamic)” timer: one distance for each breath-hold, with starts at a fixed interval or after a number of breaths. (#18)
 - Recoveries can be a number of breaths instead of a time, except with alternating buddies. The next breath-hold then starts only when the instructor taps “Start”. (#18)
@@ -21,7 +24,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Before updating
 
-- Back up the `data` folder: a table is added to the database at the first start.
+- Back up the `data` folder: two tables and a column are added to the database at the first start.
+- Going back to an earlier version shows deactivated accounts as waiting for activation. Do not tap “Refuse” there: it would delete the account.
 - An older version of the app cannot open a session that uses the new timers. Reload the page on every phone before using them. (#18)
 
 ## 1.5.1
