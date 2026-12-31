@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Fixed
+
+- Changes made before the home page has finished loading are now sent without going back to it. What is being edited is never replaced. (#12)
+
 ## 1.5.0
 
 ### Added
