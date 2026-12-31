@@ -8,6 +8,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Added
 
+- `.env.example`: every setting with example values, to copy to `.env`. `compose.yaml` can read it with `env_file`, and the README explains how. Existing installations have nothing to change.
 - Goals by level: tick the levels supervised in a session (AEL, AP, ACEL, AC, IE) to recall their goals when preparing and starting it, in public sessions and templates, and on the printed sheet. During the session they are behind a “Goals” button, under the timer. The values come from the FFESSM manuals. (#25)
 - A safety text is always shown with the goals and cannot be edited: “End-of-course goals, not today's programme. Never hyperventilate, never without supervision.” (#25)
 - With accounts, the administrator changes the goals for everyone, adds and hides levels, and can return to the FFESSM values. (#25)
