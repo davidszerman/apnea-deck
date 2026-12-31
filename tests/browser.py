@@ -726,9 +726,10 @@ def accounts():
                 const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
                 const good = {id: "x", titre: "<img src=x onerror=alert(1)>", public: true, debut: "20:00", fin: "21:00"};
                 const step = ch => ({nom: "Step", cat: "Statique", min: 5, lignes: ["! Watch"], ch});
-                for (const item of [{...good, ex: [step(null), step({t: "distances", n: 2, dists: [25], insp: [6]}), step({t: "inspirations", n: 2, durs: [60], insp: [6]})]}, {id: "y", public: true}, {...good, id: "z", ex: [step({t: "departs", n: 1e9, dur: 1})]},
+                for (const item of [{...good, ex: [step(null), step({t: "distances", n: 2, dists: [25], insp: [6], ecart: 30}), step({t: "inspirations", n: 2, durs: [60], insp: [6]})]}, {id: "y", public: true}, {...good, id: "z", ex: [step({t: "departs", n: 1e9, dur: 1})]},
                     {...good, id: "z2", ex: [step({t: "distances", n: 2, dists: ["<b>"], inter: [60]})]}, {...good, id: "z3", ex: [step({t: "distances", n: 2, dists: [25]})]},
-                    {...good, id: "z4", ex: [step({t: "inspirations", n: 2, durs: [60], insp: [99]})]}])
+                    {...good, id: "z4", ex: [step({t: "inspirations", n: 2, durs: [60], insp: [99]})]},
+                    {...good, id: "z5", ex: [step({t: "distances", n: 1, dists: [25], inter: [], ecart: "<b>"})]}])
                     await fetch("/api/seances/" + item.id, {method: "PUT", body: JSON.stringify(item),
                         headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": account}});
             }""")
@@ -743,7 +744,7 @@ def accounts():
             visitor.wait_for_selector("#live")
             bob.evaluate("""async () => {
                 const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
-                for (const id of ["y", "z", "z2", "z3", "z4"])
+                for (const id of ["y", "z", "z2", "z3", "z4", "z5"])
                     await fetch("/api/seances/" + id, {method: "DELETE", headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": account}});
             }""")
 
@@ -1132,10 +1133,197 @@ def identity_provider():
             server.wait()
 
 
+def estimates():
+    url = "http://localhost:8769"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8769"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            stored = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+
+            # Estimated duration of the exercises
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api**", lambda route: route.abort())
+            page.goto(url)
+            source = """# Estimates | 12:00-13:00, dynamique, 8 participants, 1 ligne d'eau, 25 m en 0:25, encadrant : Test
+## Sign | 11
+> 1 x 50 m
+## Gap | 6
+> 1 x 50 m écart 0:30
+## Close | 5
+> 1 x 50 m écart 0:10
+## Breaths | 30
+> 8 x 25 m inspirations 6 5 4 3 4 5 6
+## Tight | 13
+> 4 x 50 m départ 3:00
+## Odd | 5
+> 1 x 35 m
+## Static | 5
+> 4 x 1:00 récup 0:30
+## Buddies | 9
+> 2 x 1:00 récup 0:30 binômes
+## Still | 5
+> 3 x 1:00 inspirations 6 4
+## Free | 5
+> libre"""
+            page.click("text=Coller un texte")
+            page.fill("#imp", source)
+            page.click("button:text-is('Ajouter')")
+            session = lambda: stored(page)["seances"][-1]
+            card = lambda name: page.locator(".carte", has=page.locator(f"h3:text-is('{name}')"))
+            def estimate(name):
+                found = re.search(r"Durée estimée : (\S+)", card(name).inner_text())
+                return found and found[1]
+            STATIC = {"Static": "5:30", "Buddies": "5:30", "Still": "3:50", "Free": None}
+            def exercise(name):
+                """The total, minus the setup time shown next to it"""
+                found = re.search(r"Durée estimée : (\d+):(\d+)\s+Exercice (\d+):(\d+), mise en place (\d+):00", card(name).inner_text())
+                if not found:
+                    return estimate(name)
+                a, b, c, d, setup = map(int, found.groups())
+                assert a == c + setup and b == d, found[0]
+                return f"{c}:{d:02}"
+            def check(**expected):
+                found = {name: exercise(name) for name in {**expected, **STATIC}}
+                assert found == {**expected, **STATIC}, found
+            assert (session()["nageurs"], session()["enc"], session()["note"]) == (8, "Test", ""), session()
+            assert "couloirs" not in session() and "t25" not in session(), "Default values are not stored"
+            check(Sign="8:22", Gap="4:24", Close="2:04", Tight="33:58", Odd="6:22")
+            assert "Le groupe n'a pas le temps de passer dans l'intervalle prévu." in card("Tight").inner_text()
+            assert "Plus long que la durée prévue." in card("Tight").inner_text()
+            assert "Plus long" not in card("Sign").inner_text() and card("Sign").locator("text=Utiliser cette durée").count() == 0
+            page.fill("#np", "4")
+            check(Breaths="18:30")
+            page.fill("#np", "2")
+            check(Tight="10:58")
+            assert "alerte" not in card("Tight").inner_html()
+            page.fill("#np", "1")
+            check(Sign="0:54", Breaths="6:05")
+            page.fill("#nl", "4")
+            check(Sign="0:54")
+            page.fill("#np", "8")
+            page.fill("#nl", "2")
+            check(Sign="4:06")
+            page.fill("#nl", "0")
+            assert "couloirs" not in session()
+            page.fill("#nl", "2")
+            page.fill("#t25", "0:30")
+            check(Sign="4:46")
+            page.click("text=Copier le texte")
+            text = page.input_value("#tx")
+            assert text == source.replace("1 ligne ", "2 lignes ").replace("en 0:25", "en 0:30"), text
+            page.click("text=‹ Retour")
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/estimate-session.png", full_page=True)
+            page.fill("#pr", "0")
+            assert session()["prep"] == 0 and estimate("Static") == "5:30"
+            page.fill("#pr", "")
+            assert "prep" not in session() and estimate("Static") == "7:30", "2 minutes by default"
+            page.select_option("#di", "statique")
+            assert page.locator("#pr").count() == 1
+            page.select_option("#di", "dynamique")
+            card("Gap").locator("text=Utiliser cette durée").click()
+            assert session()["ex"][1]["min"] == 5, "2 min 34 and 2 min of setup, rounded up"
+            page.click("text=Dupliquer")
+            assert session()["nageurs"] == 8
+            page.fill("#np", "")
+            check(Sign=None, Gap=None)
+            assert "nageurs" not in session()
+
+            # In the form
+            form = lambda: page.inner_text("#app")
+            edit = lambda name: card(name).locator("text=Modifier").click()
+            edit("Sign")
+            assert "Indiquez le nombre de participants" in form() and "Durée estimée" not in form()
+            page.click("text=‹ Retour")
+            page.fill("#np", "16")
+            edit("Sign")
+            assert page.input_value("#su") == "ok" and "Durée estimée : 11:42" in form(), form()
+            page.select_option("#su", "ecart")
+            assert "Durée estimée : 6:34" in form(), form()
+            page.click("[aria-label='Ajouter 5 secondes : Avec un écart de']")
+            assert "Durée estimée : 7:09" in form()
+            page.fill("[aria-label='Avec un écart de'] input", "x")
+            assert "Durée estimée" not in form()
+            page.click("button:text-is('Enregistrer')")
+            assert "Avec un écart de : écrivez le temps comme 1:30." in form()
+            page.fill("[aria-label='Avec un écart de'] input", "0:35")
+            page.fill("#mi", "2")
+            assert "Plus long que la durée prévue." in form() and "jamais un signal de départ" in form()
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/estimate-form.png", full_page=True)
+            page.click("text=Utiliser cette durée")
+            assert page.input_value("#mi") == "8" and "Plus long" not in form()
+            assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            page.click("button:text-is('Enregistrer')")
+            assert session()["ex"][0]["ch"] == {"t": "distances", "n": 1, "dists": [50], "inter": [], "ecart": 35}
+            assert session()["ex"][0]["min"] == 8
+            edit("Sign")
+            page.select_option("#su", "ok")
+            page.click("button:text-is('Enregistrer')")
+            assert "ecart" not in session()["ex"][0]["ch"]
+            edit("Static")
+            assert "Durée estimée : 7:30" in form() and "participants" not in form()
+            page.select_option("#ty", "libre")
+            assert "Durée estimée" not in form()
+            page.click("text=‹ Retour")
+
+            # The safety reminder follows the start rule, and the timer never shows the estimate
+            page.click("text=Imprimer, PDF ou Word")
+            assert "1 x 50 m, 30 s d'écart entre nageurs" in page.inner_text("#fiche")
+            page.click("text=‹ Retour")
+            page.click("text=Enregistrer comme modèle")
+            assert not {"nageurs", "couloirs", "t25"} & set(stored(page)["modeles"][-1]) and page.locator("#np").count() == 0
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.locator(".ligne > button", has_text="Estimates").first.click()
+            page.click("text=Démarrer la séance")
+            sign, gap = "Ne partir qu'après le signe OK du précédent, même si le chrono sonne.", "Sécurité par le précédent, 30 s d'écart entre nageurs."
+            assert sign in form() and "Sécurité par" not in form() and "Durée estimée" not in form()
+            page.click("text=Étape suivante")
+            assert gap in form() and "signe OK" not in form() and "Durée estimée" not in form()
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+            page.select_option("#langue", "en")
+            page.click("text=Paste a text")
+            for bad in ("1 x 50 m gap 0:00", "1 x 50 m gap abc", "2 x 1:00 recovery 1:00 gap 0:30", "4 starts 3:00 gap 0:30"):
+                page.fill("#imp", f"# Bad | 20:00-21:00\n## Step | 5\n> {bad}")
+                page.click("button:text-is('Add')")
+                assert "Timer not understood" in page.inner_text("#app"), bad
+            english = "# English | 20:00-21:00, dynamic, 6 participants, 2 lanes, 25 m in 0:30, setup 3 min, a note\n## Gap | 9\n> 2 x 50 m starts 2:00 gap 0:30\n## Counted | 9\n> 3 x 25 m breaths 6 1 gap 0:10"
+            page.fill("#imp", english)
+            page.click("button:text-is('Add')")
+            assert (session()["note"], session()["nageurs"], session()["couloirs"], session()["t25"], session()["prep"]) == ("a note", 6, 2, 30, 3)
+            assert "Estimated duration: 7:04" in page.inner_text("#app"), page.inner_text("#app")
+            page.click("text=Copy the text")
+            assert page.input_value("#tx") == english
+            page.click("text=‹ Back")
+            page.click("text=+ Saved exercise")
+            page.click("button:has-text('8 x 25 m, counted breaths')")
+            assert session()["ex"][-1]["ch"] == {"t": "distances", "n": 8, "dists": [25], "insp": [6, 5, 4, 3, 4, 5, 6], "ecart": 10}
+            page.click("text=Run this session")
+            page.click("text=Start the session")
+            assert "Safety by the previous diver, 30 s between divers." in page.inner_text("#app")
+            context.close()
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def main():
     # Separate servers and browsers, so they run at the same time
-    with ProcessPoolExecutor(4) as pool:
-        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider)]:
+    with ProcessPoolExecutor(5) as pool:
+        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider), pool.submit(estimates)]:
             job.result()
     print("OK")
 
