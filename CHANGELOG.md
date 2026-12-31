@@ -6,6 +6,22 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Added
 
+- Public sessions, when accounts are on. The creator makes a session public or private. Everyone can view, run and print it, only its creator can edit it, and other accounts can duplicate it into a private copy. Debriefs and saved exercises are never public. (#4)
+- The administrator can hide someone else's public session, and show it again. Its creator keeps it and is told. (#4)
+
+### Changed
+
+- `APNEA_DECK_REGISTRATION` is now `approval` by default instead of `open`: the administrator activates each new account. Set it to `open` to keep free registration. (#4)
+- The privacy texts mention public sessions. (#4)
+
+### Before updating
+
+- Back up the `data` folder: two columns are added to the database at the first start.
+
+## 1.2.0
+
+### Added
+
 - Optional accounts with a username and password, off by default. Each account has its own sessions, debriefs and saved exercises. (#3)
 - `APNEA_DECK_ACCOUNTS` and `APNEA_DECK_REGISTRATION` settings: registration can be open, approved by the administrator, or closed. (#3)
 - `server.py admin NAME` command to create the administrator or reset their password. (#3)

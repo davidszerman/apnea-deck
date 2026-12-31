@@ -12,7 +12,7 @@ services:
     # Optional accounts, see the README
     # environment:
     #   APNEA_DECK_ACCOUNTS: "1"
-    #   APNEA_DECK_REGISTRATION: open
+    #   APNEA_DECK_REGISTRATION: approval
     volumes:
       # Create this folder first and give it to user 1000 (see README)
       - ./data:/data

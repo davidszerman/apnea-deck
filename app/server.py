@@ -37,7 +37,7 @@ ACCOUNTS = os.environ.get("APNEA_DECK_ACCOUNTS", "").strip().lower() in ("1", "t
 SHARED = 0
 # Who can create an account: "open" anyone, "approval" anyone but the administrator activates it,
 # "closed" only the administrator
-REGISTRATION = os.environ.get("APNEA_DECK_REGISTRATION", "").strip().lower() or "open"
+REGISTRATION = os.environ.get("APNEA_DECK_REGISTRATION", "").strip().lower() or "approval"
 # Anyone can register, so an ordinary account cannot fill the disk
 MAX_ACCOUNTS, ACCOUNT_ITEMS, ACCOUNT_BYTES = 200, 500, 20_000_000
 REGISTRATIONS_PER_HOUR = 20
@@ -45,6 +45,8 @@ FAILURES, FAILURE_WINDOW = 5, 300
 DAY = 86400
 SESSION_DAYS, RESET_DAYS = 180, 1
 COOKIE = "apnea_deck"
+# A phone keeps the list of public sessions, so its size is limited. The most recent come first.
+PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
 write_lock = threading.Lock()
 hash_lock = threading.Lock()
 attempts_lock = threading.Lock()
@@ -97,6 +99,10 @@ INSERT INTO items_new(n, kind, id, content, updated) SELECT n, kind, id, content
 DROP TABLE items;
 ALTER TABLE items_new RENAME TO items;
 COMMIT;""")
+        if "public" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
+            db.execute("ALTER TABLE items ADD COLUMN public INTEGER NOT NULL DEFAULT 0")
+            db.execute("ALTER TABLE items ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE INDEX IF NOT EXISTS items_public ON items(updated) WHERE public=1")
         if ACCOUNTS:
             claim_shared(db)
 
@@ -295,6 +301,22 @@ def manage(action, body):
         return {"ok": True}
 
 
+def hide(body):
+    """Hide a public session from everyone but its creator, or show it again. Its content does not change."""
+    name, item_id, hidden = text(body, "name"), text(body, "id"), body.get("hidden")
+    if not isinstance(hidden, bool):
+        raise ValueError
+    with write_lock, database() as db:
+        changed = db.execute(
+            "UPDATE items SET hidden=? WHERE kind='seances' AND public=1 AND id=? "
+            "AND owner=(SELECT n FROM accounts WHERE name=?)",
+            (hidden, item_id, name),
+        ).rowcount
+    if not changed:
+        raise Refused(404, "No such session")
+    return {"ok": True}
+
+
 def create_admin(name):
     """Command line: create the administrator, or let them choose a new password."""
     try:
@@ -326,7 +348,26 @@ def read_all(owner):
                 deleted.append(f"{kind}/{item_id}")
             else:
                 result[kind].append(json.loads(content))
-    return {**result, "supprimes": deleted}
+        hidden = [row[0] for row in db.execute("SELECT id FROM items WHERE owner=? AND public=1 AND hidden=1", (owner,))]
+    # "hidden": the reader's public sessions that the administrator has hidden from everyone else
+    return {**result, "supprimes": deleted, **({"hidden": hidden} if ACCOUNTS else {})}
+
+
+def read_public(reader, admin):
+    """Sessions that other accounts have made public, with the name of their creator.
+    Only an administrator receives the hidden ones, to be able to show them again."""
+    result, size = [], 0
+    with database() as db:
+        for content, name, hidden in db.execute(
+            "SELECT i.content, a.name, i.hidden FROM items i JOIN accounts a ON a.n=i.owner "
+            "WHERE i.public=1 AND i.owner!=? AND i.hidden<=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
+            (reader, admin, PUBLIC_ITEMS),
+        ):
+            size += len(content.encode())
+            if size > PUBLIC_BYTES:
+                break
+            result.append({"by": name, "session": json.loads(content), **({"hidden": True} if hidden else {})})
+    return result
 
 
 def check_quota(db, owner, content, new):
@@ -342,7 +383,7 @@ def check_quota(db, owner, content, new):
             raise OverflowError
 
 
-def write(owner, kind, item_id, content):
+def write(owner, kind, item_id, content, public=False):
     """Store an item. A content of None deletes it. The previous version is kept."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with write_lock, database() as db:
@@ -360,12 +401,12 @@ def write(owner, kind, item_id, content):
                 "(SELECT n FROM revisions WHERE item=? ORDER BY n DESC LIMIT ?)",
                 (previous[0], previous[0], REVISIONS),
             )
-            db.execute("UPDATE items SET content=?, updated=? WHERE n=?", (content, now, previous[0]))
+            db.execute("UPDATE items SET content=?, updated=?, public=? WHERE n=?", (content, now, public, previous[0]))
         elif content is not None:
             check_quota(db, owner, content, True)
             db.execute(
-                "INSERT INTO items(owner, kind, id, content, updated) VALUES(?,?,?,?,?)",
-                (owner, kind, item_id, content, now),
+                "INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,?,?)",
+                (owner, kind, item_id, content, now, public),
             )
 
 
@@ -440,6 +481,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True})
             if path == "/api":
                 return self.send_all()
+            if path == "/api/public" and ACCOUNTS:
+                account = self.account()
+                return self.reply(200, read_public(account["id"], account["admin"]) if account else read_public(SHARED, False))
             if path == "/api/accounts" and ACCOUNTS:
                 account = self.account()
                 if not account or not account["admin"]:
@@ -504,6 +548,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True}, cookie=self.cookie(self.token()))
             if action == "password":
                 return self.reply(200, {"ok": True}, cookie=self.cookie(change_password(account, body)))
+            if action == "hide" and account["admin"]:
+                return self.reply(200, hide(body))
             if action in ("create", "link", "activate", "refuse") and account["admin"]:
                 return self.reply(200, manage(action, body))
             self.reply(403, {"error": "Request refused"})
@@ -532,13 +578,15 @@ class Handler(BaseHTTPRequestHandler):
             # The phone says whose data it is sending: it must never land in another account
             if self.headers.get("X-Apnea-Deck-Account", "") != (str(owner) if ACCOUNTS else ""):
                 return self.reply(409, {"error": "Another account is signed in"})
-            content = None
+            content, public = None, False
             if self.command == "PUT":
                 item = json.loads(body)
                 if not isinstance(item, dict) or item.get("id") != target[2]:
                     raise ValueError
                 content = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-            write(owner, target[1], target[2], content)
+                # Only sessions can be public: never debriefs
+                public = ACCOUNTS and target[1] == "seances" and item.get("public") is True
+            write(owner, target[1], target[2], content, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})

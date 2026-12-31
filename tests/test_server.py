@@ -95,7 +95,7 @@ class ServerTest(ServerCase):
 
 
 class AccountsTest(ServerCase):
-    settings = {"APNEA_DECK_ACCOUNTS": "1"}
+    settings = {"APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
 
     def post(self, action, body, cookie=None):
         """Returns the status, the answer and the cookie."""
@@ -145,6 +145,52 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.request("PUT", "/api/seances/b", {"id": "b"})[0], 401)
         self.assertEqual(self.request("GET", "/api")[0], 401)
 
+    def test_public_sessions(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        shared = {"id": "a", "titre": "Shared", "public": True}
+        self.put(david, shared)
+        self.put(david, {"id": "b", "titre": "Private"})
+        self.put(david, {"id": "c", "public": "yes"})
+        owner = {**HEADER, "Cookie": david, "X-Apnea-Deck-Account": str(self.get(david)["account"]["id"])}
+        self.assertEqual(self.request("PUT", "/api/bilans/d", {"id": "d", "public": True}, owner)[0], 200)
+        expected = [{"by": "david", "session": shared}]
+        self.assertEqual(self.get("", "/api/public"), expected, "Visible without an account, debriefs never")
+        self.assertEqual(self.get(bob, "/api/public"), expected)
+        self.assertEqual(self.get(david, "/api/public"), [], "The creator already has it")
+        # Bob can only write in his own account
+        self.assertEqual(self.put(bob, {"id": "a", "titre": "Changed"}), 200)
+        self.assertEqual(self.put(bob, {"id": "a"}, method="DELETE"), 200)
+        self.assertEqual(self.get(bob, "/api/public"), expected)
+        self.put(david, {"id": "a", "titre": "Shared"})
+        self.assertEqual(self.get("", "/api/public"), [], "Private again")
+        self.put(david, shared)
+        self.put(david, {"id": "a"}, method="DELETE")
+        self.assertEqual(self.get("", "/api/public"), [])
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/public")[0], 404)
+
+    def test_administrator_hides_a_public_session(self):
+        david = self.admin()
+        bob, eve = (self.post("register", {"name": n, "password": PASSWORD})[2] for n in ("bob", "eve"))
+        shared = {"id": "a", "titre": "Bob", "public": True}
+        self.put(bob, shared)
+        order = {"name": "bob", "id": "a", "hidden": True}
+        for cookie, status in ((None, 401), (eve, 403), (bob, 403), (david, 200)):
+            self.assertEqual(self.post("hide", order, cookie)[0], status)
+        self.assertEqual(self.post("hide", {**order, "id": "b"}, david)[0], 404)
+        self.assertEqual(self.post("hide", {**order, "hidden": "no"}, david)[0], 400)
+        self.assertEqual((self.get("", "/api/public"), self.get(eve, "/api/public")), ([], []))
+        self.assertEqual(self.get(david, "/api/public"), [{"by": "bob", "session": shared, "hidden": True}])
+        self.assertEqual((self.get(bob)["seances"], self.get(bob)["hidden"]), ([shared], ["a"]))
+        # Editing, or publishing again, does not undo it
+        self.put(bob, {"id": "a", "titre": "Private"})
+        self.put(bob, {**shared, "titre": "Again"})
+        self.assertEqual(self.get("", "/api/public"), [])
+        self.assertEqual(self.post("hide", {**order, "hidden": False}, david)[0], 200)
+        self.assertEqual(self.get("", "/api/public")[0]["session"]["titre"], "Again")
+        self.assertEqual(self.get(bob)["hidden"], [])
+
     def test_passwords(self):
         david = self.admin()
         phone = self.post("register", {"name": "bob", "password": PASSWORD})[2]
@@ -179,7 +225,7 @@ class AccountsTest(ServerCase):
         self.assertNotEqual(done.returncode, 0, "An ordinary account does not become administrator")
 
     def test_registration_needs_approval(self):
-        self.restart(APNEA_DECK_ACCOUNTS="1", APNEA_DECK_REGISTRATION="approval")
+        self.restart(APNEA_DECK_ACCOUNTS="1")  # The default
         david = self.admin()
         for name in ("bob", "eve"):
             status, _, cookie = self.post("register", {"name": name, "password": PASSWORD})
