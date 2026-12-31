@@ -60,8 +60,8 @@ def sent(page):
     """Wait until everything on the phone has reached the server, however slow the machine is."""
     until(page, """() => {
         const db = JSON.parse(localStorage.getItem("bassin-2")), here = new Map();
-        for (const kind of ["seances", "biblio", "bilans", "modeles"])
-            for (const item of db[kind]) here.set(kind + "/" + item.id, JSON.stringify(item));
+        for (const kind of ["seances", "biblio", "bilans", "modeles", "cycles"])
+            for (const item of db[kind] ?? []) here.set(kind + "/" + item.id, JSON.stringify(item));
         return Object.keys(db.sync).length === here.size && [...here].every(([key, value]) => db.sync[key] === value);
     }""")
 
@@ -1958,7 +1958,115 @@ def voice():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice]
+def cycles():
+    url = "http://localhost:8774"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8774"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone():
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR").new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                ready(page, url)
+                return page
+            a = phone()
+            db = lambda page=a: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            names = lambda page=a: page.locator(".carte h3").all_inner_texts()
+            home = lambda page=a: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            for title, kind in (("One", "statique"), ("Two", "dynamique"), ("Three", "statique")):
+                paste(a, f"# {title} | 12:00-13:00, {kind}\n## Step | 5")
+                home()
+
+            a.click("text=Nouveau cycle")
+            a.fill("#ct", "Six weeks")
+            a.fill("#cb", "Longer sets")
+            assert "N'y écrivez aucun nom d'élève ni information de santé" in a.inner_text(".page")
+            a.click("label.coche:has-text('AP') >> nth=0")
+            for title in ("One", "Two"):
+                a.click("text=Ajouter une séance")
+                a.click(f".pile button:has-text('{title}')")
+            # A session made in the cycle, then back to it
+            a.click("text=Nouvelle séance")
+            a.click("text=Apnée dynamique")
+            a.click("text=Séance vide")
+            a.fill("#ti", "Made here")
+            a.click("text=‹ Retour")
+            assert names()[-3:] == ["One", "Two", "Made here"] and a.inner_text("#avance") == "0 séances faites sur 3", names()
+            a.click("[aria-label='Monter Made here']")
+            assert names()[-3:] == ["One", "Made here", "Two"]
+            assert a.locator("text=Prochaine : One").count()
+            # Progress comes from the sessions themselves
+            a.locator(".carte", has_text="One").locator("text=Modifier").click()
+            a.click("text=Marquer comme faite")
+            a.click("text=‹ Retour")
+            assert a.inner_text("#avance") == "1 séance faite sur 3" and a.locator("text=Prochaine : Made here").count()
+            home()
+            assert "cycle « Six weeks »" in a.locator(".ligne", has_text="Two").inner_text()
+            assert not [s for s in db()["seances"] if "cycle" in json.dumps(s).lower()], "A session does not know its cycle"
+
+            # One cycle at most for each session
+            a.click("text=Nouveau cycle")
+            a.click("text=Ajouter une séance")
+            a.click(".pile button:has-text('Two')")
+            assert "Déjà dans « Six weeks ». La déplacer ici ?" in a.inner_text(".pile")
+            a.click("text=Déjà dans")
+            assert names()[-1:] == ["Two"]
+            home()
+            assert "0 séances faites sur 1" in a.locator(".pile > button", has_text="Nouveau cycle").first.inner_text()
+            assert "1 séance faite sur 2" in a.locator(".pile > button", has_text="Six weeks").inner_text()
+
+            # Copy: new sessions, without a date, to be done
+            a.locator(".pile > button", has_text="Six weeks").click()
+            a.click("text=Dupliquer le cycle et ses séances")
+            assert a.input_value("#ct") == "Six weeks (copie)" and a.inner_text("#avance") == "0 séances faites sur 2"
+            assert len(db()["seances"]) == 6 and len({s["id"] for s in db()["seances"]}) == 6
+            # Deleting the cycle keeps them, deleting a session takes it out
+            a.click("text=Supprimer le cycle. Ses séances restent.")
+            a.click("text=Confirmer la suppression")
+            assert len(db()["seances"]) == 6 and len(db()["cycles"]) == 2
+            a.locator(".pile > button", has_text="Six weeks").click()
+            a.locator(".carte", has_text="Made here").locator("text=Modifier").click()
+            a.click("text=Supprimer la séance")
+            a.click("text=Confirmer la suppression")
+            assert a.inner_text("#avance") == "1 séance faite sur 1. Cycle terminé"
+            home()
+            sent(a)
+
+            # Two phones: the most recent addition wins
+            b = phone()
+            assert "Longer sets" == [c["but"] for c in db(b)["cycles"] if c["titre"] == "Six weeks"][0]
+            a.context.set_offline(True)
+            for page, title in ((a, "Six weeks"), (b, "Nouveau cycle")):
+                page.locator(".pile > button", has_text=title).first.click()
+                page.click("text=Ajouter une séance")
+                page.click(".pile button:has-text('Three')")
+                page.wait_for_timeout(50)
+                home(page)
+            sent(b)
+            a.context.set_offline(False)
+            for page in (a, b):
+                ready(page, url)
+                sent(page)
+                ready(page, url)
+                assert "cycle « Nouveau cycle »" in page.locator(".ligne", has_text="Three").inner_text()
+            # A phone with the data of an earlier version
+            a.evaluate("addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2')); delete d.cycles; for (const k in d.sync) if (/^cycles/.test(k)) delete d.sync[k]; localStorage.setItem('bassin-2', JSON.stringify(d))")
+            ready(a, url)
+            assert len(db()["cycles"]) == 2
+            assert a.evaluate("document.documentElement.scrollWidth") <= 384
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice, cycles]
 
 
 def main():

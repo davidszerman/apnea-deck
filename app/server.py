@@ -26,8 +26,8 @@ FILES = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
-# Kinds of items the page may store: sessions, exercise library, debriefs, session templates
-KINDS = ("seances", "biblio", "bilans", "modeles")
+# Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles
+KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
 # Kinds that an administrator can offer to everyone
 TEMPLATE_KINDS = ("modeles", "biblio")
 # Goals of a level and their highest value: metres, seconds, or a number of breath-holds.
