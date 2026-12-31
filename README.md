@@ -9,7 +9,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
 - **Schedule and history**: give a session an optional date, see what is coming up and what has been done. A finished session is marked as done.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
-- **Timers**: fixed departures, sets with recovery, alternating buddy pairs, free timer, and breaks.
+- **Timers**: fixed departures, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
 - **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
 - **Optional debrief**: note what was done, skipped, changed or replaced.
