@@ -157,9 +157,9 @@ class AccountsTest(ServerCase):
         expected = [{"by": "david", "session": shared}]
         self.assertEqual(self.get("", "/api/public"), expected, "Visible without an account, debriefs never")
         self.assertEqual(self.get(bob, "/api/public"), expected)
-        dated = {**shared, "date": "2030-01-08", "faite": "2030-01-08"}
+        dated = {**shared, "date": "2030-01-08", "faite": "2030-01-08", "nageurs": 8, "couloirs": 2, "t25": 30, "prep": 3}
         self.put(david, dated)
-        self.assertEqual(self.get("", "/api/public"), expected, "Dates are not shown to other people")
+        self.assertEqual(self.get("", "/api/public"), expected, "Dates and group settings are not shown to other people")
         self.assertIn(dated, self.get(david)["seances"], "The creator keeps them")
         self.assertEqual(self.get(david, "/api/public"), [], "The creator already has it")
         # Bob can only write in his own account

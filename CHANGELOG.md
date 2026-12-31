@@ -15,9 +15,14 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - “Distances (dynamic)” timer: one distance for each breath-hold, with starts at a fixed interval or after a number of breaths. (#18)
 - Recoveries can be a number of breaths instead of a time, except with alternating buddies. The next breath-hold then starts only when the instructor taps “Start”. (#18)
 - Two safety reminders: start only after the previous diver's OK sign, with distances, and never hyperventilate, wherever breaths are counted. (#18)
+- Estimated duration of exercises with the “Distances” timer, from the first start to the last arrival, in the exercise form and the session page. It uses the number of participants, the number of lanes and the average time for 25 m, set for each session. It never replaces the planned duration by itself and is never shown while the timer runs. (#22)
+- Estimated duration of “Breath-holds and recoveries” and “Static, alternating buddies”: the sum of the breath-holds and the recoveries, with 5 seconds per counted breath. The number of participants does not matter. (#22)
+- Every estimate includes a setup time, to set up and explain the exercise. It is set for each session, 2 minutes by default, and shown apart from the exercise itself. (#22)
+- For each exercise with distances, the next diver starts after the previous diver's OK sign, as before, or with a gap in seconds. With a gap, the timer shows a new safety reminder: “Safety by the previous diver, 30 s between divers.” The OK sign reminder does not change for all other exercises. (#22)
 
 ### Changed
 
+- The provided exercise “8 x 25 m, counted breaths” now has a “Distances” timer, with a gap of 10 seconds. Its instructions do not change. (#22)
 - “Breath-holds and recoveries” has one field for each breath-hold and each recovery, in order, with − and + buttons in steps of 5 seconds. Two boxes give the same duration or the same recovery to all of them. Same for “Static, alternating buddies”, with one recovery per set. The stored format does not change. (#17)
 - “Récupération” replaces “repos” in French, and “recovery” replaces “rest” in English. Sessions pasted with the old words are still understood. (#17)
 - The privacy texts in the help mention the e-mail address. (#13)
