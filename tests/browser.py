@@ -32,6 +32,34 @@ def wait_until_ready(server, url):
             time.sleep(0.1)
 
 
+def until(page, script, arg=None):
+    """Like wait_for_function, which the security policy of the page refuses."""
+    deadline = time.monotonic() + 30
+    while not page.evaluate(script, arg):
+        assert time.monotonic() < deadline, f"Still false: {script}"
+        page.wait_for_timeout(100)
+
+
+def ready(page, url=URL, lists=()):
+    """Open the home page and wait until the server has answered. Until then, the page does not send anything."""
+    page.goto(url)
+    until(page, "!/^(Connexion au|Connecting)/.test(document.getElementById('sync')?.textContent ?? 'Connecting')")
+    for name in lists:
+        until(page, "name => performance.getEntriesByType('resource').some(e => e.name.endsWith(name))", arg=name)
+    # The answer has arrived: leave the page the time to show it
+    page.wait_for_timeout(300)
+
+
+def sent(page):
+    """Wait until everything on the phone has reached the server, however slow the machine is."""
+    until(page, """() => {
+        const db = JSON.parse(localStorage.getItem("bassin-2")), here = new Map();
+        for (const kind of ["seances", "biblio", "bilans", "modeles"])
+            for (const item of db[kind]) here.set(kind + "/" + item.id, JSON.stringify(item));
+        return Object.keys(db.sync).length === here.size && [...here].every(([key, value]) => db.sync[key] === value);
+    }""")
+
+
 def stored():
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(URL + "/api") as r:
         return json.load(r)
@@ -53,8 +81,7 @@ def shared():
                 return context, page
 
             context, a = phone()
-            a.goto(URL)
-            a.wait_for_timeout(2500)
+            ready(a)
             assert not stored()["seances"] and not stored()["biblio"], "Provided templates are not copied"
             a.fill("#moi", "Alice")
             a.locator("#moi").blur()
@@ -64,11 +91,10 @@ def shared():
             assert "Introduction" in a.locator(".carte").first.inner_text()
             a.fill("#ti", "Alice's session")
             assert a.input_value("#en") == "Alice"
-            a.wait_for_timeout(2500)
+            sent(a)
 
             _, b = phone()
-            b.goto(URL)
-            b.wait_for_timeout(1500)
+            ready(b)
             assert any("Alice's session" in t for t in b.locator(".ligne").all_inner_texts()), "The second phone sees it"
 
             context.set_offline(True)
@@ -80,8 +106,8 @@ def shared():
             a.wait_for_timeout(2000)
             assert "Changed offline" not in [s["titre"] for s in stored()["seances"]]
             context.set_offline(False)
-            a.reload()
-            a.wait_for_timeout(2500)
+            ready(a)
+            sent(a)
             assert "Changed offline" in [s["titre"] for s in stored()["seances"]], "The change is sent later"
 
             a.locator(".ligne >> text=Modifier").first.click()
@@ -94,8 +120,7 @@ def shared():
             # English: chosen from the browser language, and can be switched
             english = browser.new_context(viewport={"width": 384, "height": 800}, locale="en-US").new_page()
             english.on("pageerror", lambda e: errors.append(str(e)))
-            english.goto(URL)
-            english.wait_for_timeout(1500)
+            ready(english)
             assert english.inner_text("h1") == "Apnea Deck"
             assert any("Changed offline" in t for t in english.locator(".ligne").all_inner_texts()), "Sessions are shared across languages"
             english.click("text=New session")
@@ -108,7 +133,7 @@ def shared():
             english.click("text=Paste a text")
             english.fill("#imp", "# Pasted | 20:00-21:00, dynamic, instructor: Bob\n## Sets | 30\n! Watch\n> 4 starts 3:00 recovery 2:00\n## Hold | 20\n> 2 x 1:00 rest 1:00 buddies signal 0:15")
             english.click("text=Add")
-            english.wait_for_timeout(2000)
+            sent(english)
             pasted = next(s for s in stored()["seances"] if s["titre"] == "Pasted")
             assert (pasted["disc"], pasted["enc"], pasted["fin"]) == ("dynamique", "Bob", "21:00")
             assert pasted["ex"][0]["ch"] == {"t": "departs", "n": 4, "dur": 180, "recup": 120}
@@ -118,7 +143,7 @@ def shared():
             assert english.inner_text("h1") == "Bord de bassin"
 
             # Templates, without accounts: what one phone adds is shared with the others
-            a.goto(URL)
+            ready(a)
             a.click("text=Nouvelle séance")
             a.click("text=Apnée statique")
             assert a.locator("text=Demi-tours et hypercapnie").count() == 0, "Only templates of this discipline"
@@ -129,11 +154,10 @@ def shared():
             a.wait_for_selector("h2:text-is('Séance modèle')")
             assert a.locator("#en").count() == 0 and a.locator("text=Proposer à tous").count() == 0
             a.fill("#ti", "My template")
-            a.wait_for_timeout(2200)
+            sent(a)
             assert [("enc" in m, m["titre"]) for m in stored()["modeles"]] == [(False, "My template")]
             assert "From a template" in [s["titre"] for s in stored()["seances"]]
-            b.goto(URL)
-            b.wait_for_timeout(1500)
+            ready(b)
             b.click("text=Voir les séances modèles")
             assert b.locator("text=My template").count() == 1
 
@@ -263,10 +287,11 @@ def accounts():
     url = "http://localhost:8766"
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8766"}
-        server = None
+        server, enabled = None, False
 
         def start(**settings):
-            nonlocal server
+            nonlocal server, enabled
+            enabled = "APNEA_DECK_ACCOUNTS" in settings
             if server:
                 server.kill()
                 server.wait()
@@ -285,8 +310,7 @@ def accounts():
                 return context, page
 
             def home(page):
-                page.goto(url)
-                page.wait_for_timeout(2500)
+                ready(page, url, ("/api/public", "/api/templates") if enabled else ())
                 return page.locator(".ligne").all_inner_texts()
 
             def create(page, title):
@@ -294,7 +318,7 @@ def accounts():
                 page.click("text=Apnée statique")
                 page.click("text=Séance vide")
                 page.fill("#ti", title)
-                page.wait_for_timeout(2200)
+                sent(page)
 
             # Both phones share a session before accounts exist
             context, david = phone()
@@ -349,7 +373,7 @@ def accounts():
             david.fill("#mdp-password", "david's password")
             david.click("button[type=submit]")
             david.wait_for_selector("text=Compte : david")
-            david.wait_for_timeout(1500)
+            sent(david)
 
             # A new phone receives the change
             _, other = phone()
@@ -374,7 +398,7 @@ def accounts():
             bob.click("text=Rendre publique")
             bob.click("text=Visible par tous, sûr ?")
             bob.wait_for_selector("text=Séance publique :")
-            bob.wait_for_timeout(2200)
+            sent(bob)
             bob.evaluate("""async () => {
                 const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
                 const good = {id: "x", titre: "<img src=x onerror=alert(1)>", public: true, debut: "20:00", fin: "21:00"};
@@ -403,13 +427,13 @@ def accounts():
             assert david.input_value("#ti") == "Bob's session (copie)"
             assert david.locator("text=Séance privée").count() == 1, "The copy is private"
             david.fill("#ti", "David's version")
-            david.wait_for_timeout(2200)
+            sent(david)
             rows = home(bob)
             assert any("Bob's session" in t for t in rows) and not any("David's version" in t for t in rows)
             home(david)
             david.context.set_offline(True)
             david.reload()
-            david.wait_for_timeout(500)
+            david.wait_for_selector("#accueil")
             assert david.locator("text=par bob").count() == 2, "Public sessions stay available offline"
             david.context.set_offline(False)
 
@@ -436,7 +460,7 @@ def accounts():
             bob.click("text=Enregistrer comme modèle")
             assert bob.locator("text=Proposer à tous").count() == 0
             bob.fill("#ti", "Bob's template")
-            bob.wait_for_timeout(2200)
+            sent(bob)
             home(david)
             david.click("text=Voir les séances modèles")
             assert david.locator("text=Bob's template").count() == 0
@@ -450,7 +474,7 @@ def accounts():
             david.click("text=Proposer à tous")
             david.click("text=Visible par tous, sûr ?")
             david.wait_for_selector("text=Ce modèle est proposé à tous.")
-            david.wait_for_timeout(2200)
+            sent(david)
             home(david)
             david.click("text=Voir et définir mes exercices")
             david.click("text=Canards")
@@ -461,7 +485,7 @@ def accounts():
             david.select_option("#po", "statique")
             david.click("button:text-is('Enregistrer')")
             david.wait_for_selector("text=proposé à tous")
-            david.wait_for_timeout(2200)
+            sent(david)
             context, visitor = phone()
             home(visitor)
             context.set_offline(True)
