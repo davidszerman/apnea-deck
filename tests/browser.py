@@ -61,6 +61,10 @@ def sent(page):
     }""")
 
 
+# Delays the answers of the server, not what the phone sends
+SLOW = "const f = fetch; window.fetch = async (u, o) => { if (!o?.method) await new Promise(r => setTimeout(r, 1500)); return f(u, o) }"
+
+
 def stored():
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(URL + "/api") as r:
         return json.load(r)
@@ -203,6 +207,15 @@ def shared():
             assert heads() == ["À venir", "Date passée, à confirmer", "Sans date"]
             titles = [t.split("\n")[0] for t in page.locator(".ligne").all_inner_texts()]
             assert titles == ["today", "tomorrow", "later", "missed", "undated", "other", "bad"], titles
+
+            # Close to the start time, there is no warning, and nothing in its place
+            page.locator(".ligne > button", has_text="today").first.click()
+            for start, warning in (("11:30", 0), ("18:00", 1)):
+                page.fill("#pd", start)
+                page.dispatch_event("#pd", "change")
+                assert page.locator("text=Caler le début sur maintenant").count() == warning
+                assert "false" not in page.inner_text("#app")
+            page.click("text=‹ Retour")
 
             def run(name, end):
                 page.locator(".ligne > button", has_text=name).first.click()
@@ -359,6 +372,43 @@ def shared():
             assert names()[:2] == ["Breath-hold 1", "Recovery 1"]
             page.set_viewport_size({"width": 320, "height": 700})
             assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            context.close()
+
+            # A session opened before the server has answered: changes are sent without going back to the home page
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            ready(page)
+            page.add_init_script(SLOW)
+            title = lambda name: [s["titre"] for s in stored()["seances"]].count(name)
+            ready(b)
+            b.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
+            b.fill("#no", "Changed on another phone")
+            sent(b)
+            page.goto(URL)
+            page.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
+            page.fill("#ti", "Edited early")
+            sent(page)
+            assert page.input_value("#ti") == "Edited early" and page.locator("#accueil").count() == 0
+            assert title("Edited early") == 1 and title("From a template") == 0, "The last version sent wins"
+            page.fill("#ti", "Edited again")
+            sent(page)
+            assert title("Edited again") == 1, "The page still edits the session that is sent"
+
+            # The network comes back while a session is open
+            page.route("**/api", lambda route: route.abort())
+            page.goto(URL)
+            page.wait_for_selector("text=Pas de connexion")
+            page.locator(".ligne", has_text="Edited again").locator("text=Modifier").click()
+            page.fill("#ti", "Edited without network")
+            page.wait_for_timeout(1800)
+            assert title("Edited without network") == 0
+            page.unroute("**/api")
+            page.evaluate("dispatchEvent(new Event('online'))")
+            sent(page)
+            assert title("Edited without network") == 1
+            page.click("text=‹ Retour")
+            page.wait_for_selector("text=Enregistré en ligne.")
             context.close()
 
             # Data of version 1.3.0: untouched copies disappear, everything else stays, nothing is deleted
@@ -607,6 +657,28 @@ def accounts():
             visitor.click(".trois >> text=Statique")
             visitor.click("text=David's exercise")
             assert "commun" not in visitor.evaluate("localStorage.getItem('bassin-2')")
+
+            # A slow answer, and another account signed in on the phone: nothing is sent to it
+            david_cookies, bob_cookies = david.context.cookies(), bob.context.cookies()
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
+            context.add_cookies(david_cookies)
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            home(page)
+            page.add_init_script(SLOW)
+            context.add_cookies(bob_cookies)
+            page.goto(url)
+            page.locator(".ligne", has_text="David's version").locator("text=Modifier").click()
+            page.fill("#ti", "Edited by David")
+            page.wait_for_timeout(4000)
+            assert not any("Edited by David" in t for t in home(bob))
+            assert "Edited by David" in page.evaluate("localStorage.getItem('bassin-2')"), "Kept on the phone"
+            context.add_cookies(david_cookies)
+            page.goto(url)
+            page.locator(".ligne", has_text="Edited by David").locator("text=Modifier").click()
+            sent(page)
+            assert any("Edited by David" in t for t in home(david))
+            context.close()
 
             # Signing out removes the sessions from the phone
             home(bob)
