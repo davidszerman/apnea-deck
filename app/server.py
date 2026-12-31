@@ -45,6 +45,8 @@ FAILURES, FAILURE_WINDOW = 5, 300
 DAY = 86400
 SESSION_DAYS, RESET_DAYS = 180, 1
 COOKIE = "apnea_deck"
+# A phone keeps the list of public sessions, so its size is limited. The most recent come first.
+PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
 write_lock = threading.Lock()
 hash_lock = threading.Lock()
 attempts_lock = threading.Lock()
@@ -97,6 +99,9 @@ INSERT INTO items_new(n, kind, id, content, updated) SELECT n, kind, id, content
 DROP TABLE items;
 ALTER TABLE items_new RENAME TO items;
 COMMIT;""")
+        if "public" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
+            db.execute("ALTER TABLE items ADD COLUMN public INTEGER NOT NULL DEFAULT 0")
+        db.execute("CREATE INDEX IF NOT EXISTS items_public ON items(updated) WHERE public=1")
         if ACCOUNTS:
             claim_shared(db)
 
@@ -329,6 +334,22 @@ def read_all(owner):
     return {**result, "supprimes": deleted}
 
 
+def read_public(reader):
+    """Sessions that other accounts have made public, with the name of their creator."""
+    result, size = [], 0
+    with database() as db:
+        for content, name in db.execute(
+            "SELECT i.content, a.name FROM items i JOIN accounts a ON a.n=i.owner "
+            "WHERE i.public=1 AND i.owner!=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
+            (reader, PUBLIC_ITEMS),
+        ):
+            size += len(content.encode())
+            if size > PUBLIC_BYTES:
+                break
+            result.append({"by": name, "session": json.loads(content)})
+    return result
+
+
 def check_quota(db, owner, content, new):
     items, size = db.execute("SELECT count(*), total(length(content)) FROM items WHERE owner=?", (owner,)).fetchone()
     limited = owner != SHARED and not db.execute("SELECT admin FROM accounts WHERE n=?", (owner,)).fetchone()[0]
@@ -342,7 +363,7 @@ def check_quota(db, owner, content, new):
             raise OverflowError
 
 
-def write(owner, kind, item_id, content):
+def write(owner, kind, item_id, content, public=False):
     """Store an item. A content of None deletes it. The previous version is kept."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with write_lock, database() as db:
@@ -360,12 +381,12 @@ def write(owner, kind, item_id, content):
                 "(SELECT n FROM revisions WHERE item=? ORDER BY n DESC LIMIT ?)",
                 (previous[0], previous[0], REVISIONS),
             )
-            db.execute("UPDATE items SET content=?, updated=? WHERE n=?", (content, now, previous[0]))
+            db.execute("UPDATE items SET content=?, updated=?, public=? WHERE n=?", (content, now, public, previous[0]))
         elif content is not None:
             check_quota(db, owner, content, True)
             db.execute(
-                "INSERT INTO items(owner, kind, id, content, updated) VALUES(?,?,?,?,?)",
-                (owner, kind, item_id, content, now),
+                "INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,?,?)",
+                (owner, kind, item_id, content, now, public),
             )
 
 
@@ -440,6 +461,9 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True})
             if path == "/api":
                 return self.send_all()
+            if path == "/api/public" and ACCOUNTS:
+                account = self.account()
+                return self.reply(200, read_public(account["id"] if account else SHARED))
             if path == "/api/accounts" and ACCOUNTS:
                 account = self.account()
                 if not account or not account["admin"]:
@@ -532,13 +556,15 @@ class Handler(BaseHTTPRequestHandler):
             # The phone says whose data it is sending: it must never land in another account
             if self.headers.get("X-Apnea-Deck-Account", "") != (str(owner) if ACCOUNTS else ""):
                 return self.reply(409, {"error": "Another account is signed in"})
-            content = None
+            content, public = None, False
             if self.command == "PUT":
                 item = json.loads(body)
                 if not isinstance(item, dict) or item.get("id") != target[2]:
                     raise ValueError
                 content = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-            write(owner, target[1], target[2], content)
+                # Only sessions can be public: never debriefs
+                public = ACCOUNTS and target[1] == "seances" and item.get("public") is True
+            write(owner, target[1], target[2], content, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})

@@ -145,6 +145,31 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.request("PUT", "/api/seances/b", {"id": "b"})[0], 401)
         self.assertEqual(self.request("GET", "/api")[0], 401)
 
+    def test_public_sessions(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        shared = {"id": "a", "titre": "Shared", "public": True}
+        self.put(david, shared)
+        self.put(david, {"id": "b", "titre": "Private"})
+        self.put(david, {"id": "c", "public": "yes"})
+        owner = {**HEADER, "Cookie": david, "X-Apnea-Deck-Account": str(self.get(david)["account"]["id"])}
+        self.assertEqual(self.request("PUT", "/api/bilans/d", {"id": "d", "public": True}, owner)[0], 200)
+        expected = [{"by": "david", "session": shared}]
+        self.assertEqual(self.get("", "/api/public"), expected, "Visible without an account, debriefs never")
+        self.assertEqual(self.get(bob, "/api/public"), expected)
+        self.assertEqual(self.get(david, "/api/public"), [], "The creator already has it")
+        # Bob can only write in his own account
+        self.assertEqual(self.put(bob, {"id": "a", "titre": "Changed"}), 200)
+        self.assertEqual(self.put(bob, {"id": "a"}, method="DELETE"), 200)
+        self.assertEqual(self.get(bob, "/api/public"), expected)
+        self.put(david, {"id": "a", "titre": "Shared"})
+        self.assertEqual(self.get("", "/api/public"), [], "Private again")
+        self.put(david, shared)
+        self.put(david, {"id": "a"}, method="DELETE")
+        self.assertEqual(self.get("", "/api/public"), [])
+        self.restart()
+        self.assertEqual(self.request("GET", "/api/public")[0], 404)
+
     def test_passwords(self):
         david = self.admin()
         phone = self.post("register", {"name": "bob", "password": PASSWORD})[2]

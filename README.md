@@ -14,6 +14,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Print and export**: PDF or Word, to bring a paper copy to the pool.
 - **Duplicate** an existing session to prepare the next one.
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
+- **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 
 ## Safety
@@ -87,6 +88,7 @@ Accounts are off by default. When they are on, each account has its own sessions
 | `approval` | Anyone, but the administrator must activate the account before it can be used |
 | `closed` | Only the administrator, who sends the person a link to choose a password |
 
+- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and saved exercises are never public.
 - **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. The administrator runs the command of step 3 again for their own account.
 - **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
 - **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.

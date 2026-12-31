@@ -215,16 +215,57 @@ def accounts():
             assert "/#code=" in david.input_value("#tx")
             assert david.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
 
+            # Bob shares a session. A malformed one, sent without the page, must not break the others
+            bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").click()
+            bob.click("text=Rendre publique")
+            bob.click("text=Visible par tous, sûr ?")
+            bob.wait_for_selector("text=Séance publique :")
+            bob.wait_for_timeout(2200)
+            bob.evaluate("""async () => {
+                const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
+                const good = {id: "x", titre: "<img src=x onerror=alert(1)>", public: true, debut: "20:00", fin: "21:00"};
+                const step = ch => ({nom: "Step", cat: "Statique", min: 5, lignes: ["! Watch"], ch});
+                for (const item of [{...good, ex: [step(null)]}, {id: "y", public: true}, {...good, id: "z", ex: [step({t: "departs", n: 1e9, dur: 1})]}])
+                    await fetch("/api/seances/" + item.id, {method: "PUT", body: JSON.stringify(item),
+                        headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": account}});
+            }""")
+            _, visitor = phone()
+            home(visitor)
+            assert visitor.locator("text=par bob").count() == 2, "The malformed sessions are ignored"
+            assert visitor.locator("img").count() == 0
+            visitor.click("text=Bob's session")
+            assert visitor.locator("text=Dupliquer dans mon compte").count() == 0
+            visitor.click("text=Lancer cette séance")
+            visitor.click("text=Démarrer la séance")
+            visitor.wait_for_selector("#live")
+
+            home(david)
+            david.locator(".ligne", has_text="par bob").filter(has_text="Bob's session").locator("text=Dupliquer").click()
+            assert david.input_value("#ti") == "Bob's session (copie)"
+            assert david.locator("text=Séance privée").count() == 1, "The copy is private"
+            david.fill("#ti", "David's version")
+            david.wait_for_timeout(2200)
+            assert not any("David's version" in t for t in home(bob))
+            home(david)
+            david.context.set_offline(True)
+            david.reload()
+            david.wait_for_timeout(500)
+            assert david.locator("text=par bob").count() == 2, "Public sessions stay available offline"
+            david.context.set_offline(False)
+
             # Signing out removes the sessions from the phone
             bob.click("text=Compte : bob")
             bob.click("button:text-is('Se déconnecter')")
             bob.wait_for_selector("text=Sans compte, tout reste sur ce téléphone.")
-            assert not any("Bob's session" in t for t in home(bob))
+            home(bob)
+            assert bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").count() == 0
+            assert bob.locator("text=par bob").count() == 2, "Only what he made public is still visible"
 
             # Accounts turned off: the phone does not send private sessions to everyone
             start()
             home(other)
             assert "désactivés" in other.inner_text(".alerte")
+            assert other.locator("text=par bob").count() == 0
             with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "/api") as r:
                 assert json.load(r)["seances"] == []
 
