@@ -6,6 +6,24 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Added
 
+- Session templates. Two are provided with the app, any session can be saved as a personal template, and using one always creates a separate session. (#5)
+- Shared templates, when accounts are on: the administrator can offer their session templates and saved exercises to everyone, and hide the provided ones. They are available without an account, and offline after a first visit. (#5)
+- Each saved exercise says whether it is intended for static, dynamic or both. Existing ones are sorted from their type. (#5)
+
+### Changed
+
+- The 16 provided exercises and 2 provided sessions are no longer copied into each account, so everyone gets their improvements. Copies that were never edited are hidden from the lists, but not deleted. (#5)
+- Choosing an exercise shows all of them. Buttons narrow the list to static or dynamic. Before, exercises of the other discipline were hidden. (#5)
+- “New session” offers an empty session or a template. An empty session still starts with the introduction and its safety instructions. (#5)
+
+### Before updating
+
+- Back up the `data` folder: a table is added to the database at the first start.
+
+## 1.3.0
+
+### Added
+
 - Public sessions, when accounts are on. The creator makes a session public or private. Everyone can view, run and print it, only its creator can edit it, and other accounts can duplicate it into a private copy. Debriefs and saved exercises are never public. (#4)
 - The administrator can hide someone else's public session, and show it again. Its creator keeps it and is told. (#4)
 

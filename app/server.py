@@ -23,8 +23,10 @@ FILES = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
-# Kinds of items the page may store: sessions, exercise library, debriefs
-KINDS = ("seances", "biblio", "bilans")
+# Kinds of items the page may store: sessions, exercise library, debriefs, session templates
+KINDS = ("seances", "biblio", "bilans", "modeles")
+# Kinds that an administrator can offer to everyone
+TEMPLATE_KINDS = ("modeles", "biblio")
 MAX_BYTES, MAX_ITEMS, REVISIONS = 200_000, 3000, 20
 # Space-separated origins allowed to embed the app, for example a dashboard
 FRAME_ANCESTORS = " ".join(["'self'", *os.environ.get("APNEA_DECK_FRAME_ANCESTORS", "").split()])
@@ -87,7 +89,9 @@ CREATE TABLE IF NOT EXISTS accounts(
   n INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, password TEXT, admin INTEGER NOT NULL DEFAULT 0,
   active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL, reset TEXT, reset_until INTEGER);
 -- Only a fingerprint of each token is stored
-CREATE TABLE IF NOT EXISTS logins(token TEXT PRIMARY KEY, account INTEGER NOT NULL, until INTEGER NOT NULL);""")
+CREATE TABLE IF NOT EXISTS logins(token TEXT PRIMARY KEY, account INTEGER NOT NULL, until INTEGER NOT NULL);
+-- Templates provided by the page that the administrator has hidden
+CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);""")
         if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
             # Database from before accounts: SQLite cannot change a UNIQUE rule, so the table is rebuilt
             db.executescript("""
@@ -317,6 +321,19 @@ def hide(body):
     return {"ok": True}
 
 
+def hide_template(body):
+    """Hide a template provided by the page from everyone, or show it again."""
+    template, hidden = text(body, "id"), body.get("hidden")
+    if not isinstance(hidden, bool) or not re.fullmatch(r"(type|modele)-[0-9]{1,3}", template):
+        raise ValueError
+    with write_lock, database() as db:
+        if hidden:
+            db.execute("INSERT OR IGNORE INTO hidden_templates VALUES(?)", (template,))
+        else:
+            db.execute("DELETE FROM hidden_templates WHERE id=?", (template,))
+    return {"ok": True}
+
+
 def create_admin(name):
     """Command line: create the administrator, or let them choose a new password."""
     try:
@@ -360,7 +377,7 @@ def read_public(reader, admin):
     with database() as db:
         for content, name, hidden in db.execute(
             "SELECT i.content, a.name, i.hidden FROM items i JOIN accounts a ON a.n=i.owner "
-            "WHERE i.public=1 AND i.owner!=? AND i.hidden<=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
+            "WHERE i.kind='seances' AND i.public=1 AND i.owner!=? AND i.hidden<=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
             (reader, admin, PUBLIC_ITEMS),
         ):
             size += len(content.encode())
@@ -368,6 +385,24 @@ def read_public(reader, admin):
                 break
             result.append({"by": name, "session": json.loads(content), **({"hidden": True} if hidden else {})})
     return result
+
+
+def read_templates(reader):
+    """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid."""
+    items, size = [], 0
+    with database() as db:
+        for kind, content in db.execute(
+            "SELECT i.kind, i.content FROM items i JOIN accounts a ON a.n=i.owner "
+            "WHERE i.kind IN (?,?) AND i.public=1 AND a.admin=1 AND i.owner!=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
+            (*TEMPLATE_KINDS, reader, PUBLIC_ITEMS),
+        ):
+            size += len(content.encode())
+            if size > PUBLIC_BYTES:
+                break
+            # "enc" is the name of the instructor
+            items.append({"kind": kind, "item": {k: v for k, v in json.loads(content).items() if k != "enc"}})
+        hidden = [row[0] for row in db.execute("SELECT id FROM hidden_templates ORDER BY id")]
+    return {"items": items, "hidden": hidden}
 
 
 def check_quota(db, owner, content, new):
@@ -484,6 +519,9 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/public" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_public(account["id"], account["admin"]) if account else read_public(SHARED, False))
+            if path == "/api/templates" and ACCOUNTS:
+                account = self.account()
+                return self.reply(200, read_templates(account["id"] if account else SHARED))
             if path == "/api/accounts" and ACCOUNTS:
                 account = self.account()
                 if not account or not account["admin"]:
@@ -550,6 +588,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True}, cookie=self.cookie(change_password(account, body)))
             if action == "hide" and account["admin"]:
                 return self.reply(200, hide(body))
+            if action == "template" and account["admin"]:
+                return self.reply(200, hide_template(body))
             if action in ("create", "link", "activate", "refuse") and account["admin"]:
                 return self.reply(200, manage(action, body))
             self.reply(403, {"error": "Request refused"})
@@ -584,8 +624,11 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(item, dict) or item.get("id") != target[2]:
                     raise ValueError
                 content = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-                # Only sessions can be public: never debriefs
-                public = ACCOUNTS and target[1] == "seances" and item.get("public") is True
+                # Sessions can be public, and an administrator can offer templates to everyone. Never debriefs.
+                if ACCOUNTS and target[1] == "seances":
+                    public = item.get("public") is True
+                elif ACCOUNTS and target[1] in TEMPLATE_KINDS:
+                    public = account["admin"] and item.get("commun") is True
             write(owner, target[1], target[2], content, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):

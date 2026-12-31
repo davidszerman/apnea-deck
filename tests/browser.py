@@ -40,11 +40,13 @@ def shared():
             context, a = phone()
             a.goto(URL)
             a.wait_for_timeout(2500)
-            assert len(stored()["seances"]) == 2, "The two sample sessions are sent"
+            assert not stored()["seances"] and not stored()["biblio"], "Provided templates are not copied"
             a.fill("#moi", "Alice")
             a.locator("#moi").blur()
             a.click("text=Nouvelle séance")
             a.click("text=Apnée dynamique")
+            a.click("text=Séance vide")
+            assert "Introduction" in a.locator(".carte").first.inner_text()
             a.fill("#ti", "Alice's session")
             assert a.input_value("#en") == "Alice"
             a.wait_for_timeout(2500)
@@ -83,6 +85,7 @@ def shared():
             assert any("Changed offline" in t for t in english.locator(".ligne").all_inner_texts()), "Sessions are shared across languages"
             english.click("text=New session")
             english.click("text=Static apnea")
+            english.click("text=Empty session")
             english.click("text=Copy the text")
             assert ", static" in english.input_value("#tx")
             english.click("text=‹ Back")
@@ -98,6 +101,60 @@ def shared():
             english.click("text=‹ Back")
             english.select_option("#langue", "fr")
             assert english.inner_text("h1") == "Bord de bassin"
+
+            # Templates, without accounts: what one phone adds is shared with the others
+            a.goto(URL)
+            a.click("text=Nouvelle séance")
+            a.click("text=Apnée statique")
+            assert a.locator("text=Demi-tours et hypercapnie").count() == 0, "Only templates of this discipline"
+            a.click("text=Relaxation et statique")
+            assert a.input_value("#en") == "Alice" and a.locator(".carte h3").count() == 7
+            a.fill("#ti", "From a template")
+            a.click("text=Enregistrer comme modèle")
+            a.wait_for_selector("h2:text-is('Séance modèle')")
+            assert a.locator("#en").count() == 0 and a.locator("text=Proposer à tous").count() == 0
+            a.fill("#ti", "My template")
+            a.wait_for_timeout(2200)
+            assert [("enc" in m, m["titre"]) for m in stored()["modeles"]] == [(False, "My template")]
+            assert "From a template" in [s["titre"] for s in stored()["seances"]]
+            b.goto(URL)
+            b.wait_for_timeout(1500)
+            b.click("text=Voir les séances modèles")
+            assert b.locator("text=My template").count() == 1
+
+            # Choosing an exercise: everything first, filters on demand
+            names = lambda: a.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+            a.goto(URL)
+            a.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
+            for button, count in (("Tous", 16), ("Statique", 10), ("Dynamique", 11), ("Tous", 16)):
+                if button == "Tous" and count == 16 and a.locator(".trois").count() == 0:
+                    a.click("text=+ Exercice type")
+                else:
+                    a.click(f".trois >> text={button}")
+                assert len(names()) == count, (button, names())
+            assert a.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            a.click("text=Canards")
+            assert a.input_value("#di") == "statique", "The session keeps its discipline"
+
+            # Data of version 1.3.0: untouched copies disappear, everything else stays, nothing is deleted
+            for lang, untouched, edited in (("fr", "Fartlek", "Canards"), ("en", "Fartlek", "Duck dives")):
+                old = json.loads((Path(__file__).parent / f"phone-1.3.0-{lang}.json").read_text())
+                next(e for e in old["biblio"] if e["nom"] == edited)["min"] = 12
+                next(s for s in old["seances"] if s["id"] == "modele-1")["fin"] = "22:15"
+                context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.route("**/api**", lambda route: route.abort())
+                page.goto(URL)
+                page.evaluate("d => localStorage.setItem('bassin-2', JSON.stringify(d))", old)
+                page.reload()
+                assert page.locator(".ligne").count() == 1, "Only the edited session is left"
+                page.click("text=Voir et définir mes exercices")
+                assert page.locator(f"text={edited}").count() == (2 if lang == "fr" else 1)
+                assert page.locator(f"text={untouched}").count() == 1
+                kept = page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+                assert (len(kept["biblio"]), len(kept["seances"])) == (16, 2), "Nothing is deleted"
+                context.close()
 
             assert not errors, errors
             browser.close()
@@ -139,6 +196,7 @@ def accounts():
             def create(page, title):
                 page.click("text=Nouvelle séance")
                 page.click("text=Apnée statique")
+                page.click("text=Séance vide")
                 page.fill("#ti", title)
                 page.wait_for_timeout(2200)
 
@@ -276,7 +334,57 @@ def accounts():
             david.click("text=Afficher de nouveau")
             david.wait_for_selector("#accueil")
 
+            # Templates: only the administrator offers them to everyone, and anyone can use them
+            home(bob)
+            bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").click()
+            bob.click("text=Enregistrer comme modèle")
+            assert bob.locator("text=Proposer à tous").count() == 0
+            bob.fill("#ti", "Bob's template")
+            bob.wait_for_timeout(2200)
+            home(david)
+            david.click("text=Voir les séances modèles")
+            assert david.locator("text=Bob's template").count() == 0
+            david.click("text=Demi-tours et hypercapnie")
+            david.click("text=Masquer pour tous")
+            david.click("button:text-is('Sûr ?')")
+            david.wait_for_selector("text=masqué")
+            david.click("text=Relaxation et statique")
+            david.click("text=Copier dans les miens")
+            david.fill("#ti", "David's template")
+            david.click("text=Proposer à tous")
+            david.click("text=Visible par tous, sûr ?")
+            david.wait_for_selector("text=Ce modèle est proposé à tous.")
+            david.wait_for_timeout(2200)
+            home(david)
+            david.click("text=Voir et définir mes exercices")
+            david.click("text=Canards")
+            david.click("text=Copier dans les miens")
+            david.fill("#nm", "David's exercise")
+            david.click("text=Proposer à tous")
+            david.click("text=Visible par tous, sûr ?")
+            david.select_option("#po", "statique")
+            david.click("button:text-is('Enregistrer')")
+            david.wait_for_selector("text=proposé à tous")
+            david.wait_for_timeout(2200)
+            context, visitor = phone()
+            home(visitor)
+            context.set_offline(True)
+            visitor.reload()
+            visitor.wait_for_timeout(500)
+            visitor.click("text=Voir les séances modèles")
+            assert visitor.locator("text=Demi-tours et hypercapnie").count() == 0, "Hidden by the administrator"
+            assert visitor.locator("text=Bob's template").count() == 0
+            visitor.click("text=David's template")
+            assert visitor.locator("text=Masquer pour tous").count() == 0
+            visitor.click("text=Créer une séance")
+            assert visitor.input_value("#ti") == "David's template"
+            visitor.click("text=+ Exercice type")
+            visitor.click(".trois >> text=Statique")
+            visitor.click("text=David's exercise")
+            assert "commun" not in visitor.evaluate("localStorage.getItem('bassin-2')")
+
             # Signing out removes the sessions from the phone
+            home(bob)
             bob.click("text=Compte : bob")
             bob.click("button:text-is('Se déconnecter')")
             bob.wait_for_selector("text=Sans compte, tout reste sur ce téléphone.")
