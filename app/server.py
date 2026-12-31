@@ -383,7 +383,9 @@ def read_public(reader, admin):
             size += len(content.encode())
             if size > PUBLIC_BYTES:
                 break
-            result.append({"by": name, "session": json.loads(content), **({"hidden": True} if hidden else {})})
+            # When the instructor is at the pool stays private
+            session = {k: v for k, v in json.loads(content).items() if k not in ("date", "faite")}
+            result.append({"by": name, "session": session, **({"hidden": True} if hidden else {})})
     return result
 
 
