@@ -18,6 +18,20 @@ URL = "http://localhost:8765"
 SERVER = Path(__file__).resolve().parent.parent / "app" / "server.py"
 
 
+def wait_until_ready(server, url):
+    """A busy machine can take more than a second to start the server."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline = time.monotonic() + 30
+    while True:
+        assert server.poll() is None, "The server stopped"
+        try:
+            with opener.open(url + "/health", timeout=5):
+                return
+        except OSError:
+            assert time.monotonic() < deadline, "The server does not answer"
+            time.sleep(0.1)
+
+
 def stored():
     with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(URL + "/api") as r:
         return json.load(r)
@@ -28,7 +42,7 @@ def shared():
         env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8765"}
         server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
         try:
-            time.sleep(1)
+            wait_until_ready(server, URL)
             browser = p.chromium.launch(args=["--no-proxy-server"])
             errors = []
 
@@ -257,7 +271,7 @@ def accounts():
                 server.kill()
                 server.wait()
             server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**env, **settings})
-            time.sleep(1)
+            wait_until_ready(server, url)
 
         try:
             start()

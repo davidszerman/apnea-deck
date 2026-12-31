@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.5.0
+
 ### Added
 
 - Optional date on each session. The home page sorts sessions into upcoming, date passed to confirm, no date, and done. Without any date, it stays as before. (#8)
