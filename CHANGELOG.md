@@ -4,8 +4,6 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
-## 1.6.0
-
 ### Added
 
 - Optional account e-mails through an existing SMTP server, off by default: account created, account activated, forgotten password, and a notice to the administrator when an account is waiting. A test button is in “Manage accounts”. (#13)
