@@ -4,9 +4,12 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.5.1
+
 ### Fixed
 
 - Changes made before the home page has finished loading are now sent without going back to it. What is being edited is never replaced. (#12)
+- The word “false” no longer appears next to “Start the session” when the start time is less than two hours away.
 
 ## 1.5.0
 
