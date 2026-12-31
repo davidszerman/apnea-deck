@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="fr"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Bord de bassin</title>
+<meta name="claude:search" content="Outil de téléphone pour encadrer une séance d'apnée, dynamique ou statique. On saisit l'heure de début et de fin, la page calcule l'horaire de chaque étape, montre l'avance ou le retard, chronomètre les séries, permet de passer ou d'ajouter un exercice, puis de rédiger un bilan. Bibliothèque d'exercices types modifiable.">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">
+<script>if(location.protocol!=="file:")navigator.serviceWorker?.register("/sw.js")</script>
+<style>
+:root{--eau:#00a3c7;--fond:#fff;--encre:#06222b;--pale:#dff4f9;--rouge:#c8102e;--jaune:#ffd400}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;color-scheme:light;background:var(--fond);color:var(--encre);font:18px/1.4 system-ui,Roboto,sans-serif;overflow-x:clip}
+h1,h2,h3{margin:0;line-height:1.08;font-weight:800}h2{font-size:28px;margin:26px 0 12px}h3{font-size:21px}
+p{margin:8px 0}small{font-size:16px;font-weight:400;display:block}
+button,textarea,input,select{font:inherit;color:inherit}
+button{min-height:52px;border:0;border-radius:10px;font-weight:700;cursor:pointer;background:var(--pale);color:var(--encre);padding:10px 14px}
+button.fort{background:var(--encre);color:#fff}button.lien{background:none;text-decoration:underline;padding:10px 4px}
+input,select,textarea{width:100%;border:2px solid var(--encre);border-radius:10px;padding:11px;background:#fff;min-height:50px}
+label{display:block;font-weight:700;margin:12px 0}label>*{margin-top:4px;font-weight:400}
+label.coche{display:flex;gap:10px;align-items:center}label.coche input{width:26px;min-height:26px;margin:0;flex:none}
+:focus-visible{outline:4px solid var(--eau);outline-offset:2px}
+.page{max-width:640px;margin:auto;padding:0 16px 48px}
+.deux{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.pile{display:grid;gap:10px;margin:12px 0}
+.ligne{display:grid;grid-template-columns:1fr auto;gap:8px}.ligne>button:first-child{text-align:left;font-size:19px}
+.carte{border-top:2px solid var(--encre);padding:12px 0}.carte.passe h3{text-decoration:line-through;opacity:.6}.carte.cours{background:var(--pale);margin:0 -16px;padding:12px 16px}
+.petits{display:flex;flex-wrap:wrap;gap:8px;margin-top:8px}.petits button{min-height:46px;padding:8px 13px}
+details{border-top:2px solid var(--encre)}summary{font-size:21px;font-weight:800;padding:14px 0;cursor:pointer}details ol{margin:0;padding:0 0 14px 24px}details li{margin-bottom:9px}.avis{font-weight:700}.alerte{background:var(--jaune);padding:12px;border-radius:10px;margin:12px 0}
+.bande{background:var(--eau);margin:0 -16px 20px;padding:28px 16px 0}.bande h1{font-size:44px}.bande p{font-size:19px;padding-bottom:12px}.bande svg{display:block;width:calc(100% + 32px);margin:0 -16px}
+#live{display:grid;grid-template-rows:auto 1fr auto;min-height:100dvh}
+.haut{background:var(--encre);color:#fff;padding:10px 12px;position:sticky;top:0;z-index:2}
+.haut>div{display:grid;grid-template-columns:auto 1fr auto;gap:10px;align-items:center;text-align:center}
+#horloge{font-size:30px;font-weight:800;font-variant-numeric:tabular-nums}.haut button{min-height:46px}
+button.danger{background:var(--rouge);color:#fff}
+#ecart{margin:8px -12px -10px;padding:8px 12px;text-align:center;font-weight:800;font-size:19px;background:var(--pale);color:var(--encre)}#ecart[data-r="1"]{background:var(--jaune)}#ecart[data-r="2"]{background:var(--rouge);color:#fff}
+.corps{padding:16px;max-width:760px;width:100%;margin:0 auto}.corps h2{font-size:clamp(30px,8.4vw,46px);margin:4px 0}
+.corps ul{padding:0;list-style:none;margin:14px 0;font-size:clamp(22px,6vw,30px);line-height:1.25}.corps li{margin-bottom:10px}.corps li.s{color:var(--rouge);font-weight:700}
+#chrono{background:var(--pale);border-radius:14px;padding:14px;text-align:center}#chrono[data-e=effort]{background:var(--encre);color:#fff}#chrono[data-e=vite]{background:var(--jaune);color:var(--encre)}
+#chrono[data-e=effort] #go{background:#fff;color:var(--encre)}
+#phase{font-size:23px;font-weight:800}#temps{font-size:clamp(80px,27vw,160px);line-height:1;font-weight:800;font-variant-numeric:tabular-nums}#suite{font-size:19px;min-height:27px}
+.bas{display:grid;grid-template-columns:1fr 1fr 1.3fr;gap:8px;padding:10px 12px calc(12px + env(safe-area-inset-bottom));position:sticky;bottom:0;background:var(--fond);border-top:2px solid var(--encre)}.bas button{min-height:64px;padding:4px;font-size:16px}
+#urgence{position:fixed;inset:0;background:var(--rouge);color:#fff;padding:22px 18px;overflow:auto;font-size:23px;z-index:9}#urgence h2{font-size:44px;margin:0}#urgence li{margin-bottom:12px}#urgence button{color:var(--encre);width:100%}
+#fiche{font:12px/1.12 "Times New Roman",Tinos,serif;overflow-x:auto;margin:14px 0}#fiche>div{width:980px}
+#fiche table{width:100%;border-collapse:collapse;margin-bottom:14px;font-size:var(--c,16pt)}#fiche td,#fiche th{border:1px solid #fff;padding:1px 6px;text-align:left;vertical-align:middle;background:#b6dde8}#fiche tr:nth-child(odd) td{background:#daeef3}
+#fiche th,#fiche .t{background:#4bacc6!important;color:#fff;font-weight:700}#fiche .t{text-align:center;text-transform:uppercase}#fiche .r{color:#d00000}#fiche p{margin:0}#fiche .d{font-style:italic;white-space:nowrap}
+@media print{@page{size:A4 landscape;margin:10mm}body *{visibility:hidden}#fiche,#fiche *{visibility:visible}#fiche{position:absolute;left:0;top:0;margin:0;overflow:visible;width:100%;-webkit-print-color-adjust:exact;print-color-adjust:exact}#fiche>div{width:100%}#fiche .p2{break-before:page}#fiche tr{break-inside:avoid}}
+@media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
+</style></head><body><div id="app"></div>
+<script>
+{
+/* ---------- outils ---------- */
+const h=(t,p,...c)=>{const e=document.createElement(t);for(const k in p||{}){const v=p[k];if(k==="cls")e.className=v;else if(k in e)e[k]=v;else e.setAttribute(k,v)}e.append(...c.flat(9).filter(x=>x!=null&&x!==false));return e};
+const $=i=>document.getElementById(i),B=(txt,f,cls)=>h("button",{type:"button",onclick:f,cls:cls||""},txt);
+const id=()=>Math.random().toString(36).slice(2,9),copie=x=>JSON.parse(JSON.stringify(x));
+const sec=t=>{t=String(t).trim();const m=/^(\d+):([0-5]\d)$/.exec(t);return m?+m[1]*60+ +m[2]:/^\d+$/.test(t)?+t:NaN};
+const aff=s=>{s=Math.max(0,Math.ceil(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0")};
+const hm=ms=>{const d=new Date(ms);return String(d.getHours()).padStart(2,"0")+":"+String(d.getMinutes()).padStart(2,"0")};
+const temps=t=>String(t||"").trim().split(/[\s,;]+/).filter(Boolean).map(sec);
+const sur=(txt,f)=>e=>{const b=e.currentTarget;if(b.dataset.ok){f();return}const a=b.textContent;b.dataset.ok=1;b.textContent=txt;setTimeout(()=>{if(b.isConnected){delete b.dataset.ok;b.textContent=a}},3500)};
+/* ---------- chronos ----------
+ ch : {t:"departs",n,dur,recup} | {t:"series",n,durs,repos,bin} | {t:"pause",dur} | {t:"libre"} ; sig = signal toutes les n s */
+const phases=c=>{if(!c)return[];const o=[];
+if(c.t==="pause")return[["repos",c.dur,1,1,"Récupération"]];
+if(c.t==="libre")return[["libre",0,1,1,"Chrono libre"]];
+if(c.t==="departs"){for(let i=1;i<=c.n;i++)o.push(["depart",c.dur,i,c.n,"Prochain départ dans"]);if(c.recup)o.push(["repos",c.recup,1,1,"Récupération"]);return o}
+for(let i=0;i<c.n;i++){const d=c.durs[Math.min(i,c.durs.length-1)],r=c.repos.length?c.repos[Math.min(i,c.repos.length-1)]:0;
+for(const q of c.bin?["A","B"]:[""]){o.push(["effort",d,i+1,c.n,q?"Apnée "+q+", l'autre surveille":"Apnée"]);if(r&&!(i===c.n-1&&q!=="A"))o.push(["repos",r,i+1,c.n,q==="A"?"Changement de rôle":"Récupération"])}}return o};
+const dureeCh=c=>phases(c).reduce((a,p)=>a+p[1],0);
+const ligneCh=c=>{if(!c)return"";const s=c.sig?" signal "+aff(c.sig):"",f=l=>l.map(aff).join(" ");
+return"> "+(c.t==="pause"?"pause "+aff(c.dur):c.t==="libre"?"libre":c.t==="departs"?`${c.n} départ ${aff(c.dur)}${c.recup?" récup "+aff(c.recup):""}`:`${c.n} x ${f(c.durs)}${c.repos.length?" repos "+f(c.repos):""}${c.bin?" binômes":""}`)+s};
+const lireCh=l=>{let m,sig=0,bin=false;const ko=()=>{throw"Chrono non compris : « "+l+" »"};let t=l.replace(/^>\s*/,"");
+if(m=/\s*signal (\S+)$/.exec(t)){sig=sec(m[1]);if(!sig)ko();t=t.slice(0,m.index)}
+if(/\s*binômes$/.test(t)){bin=true;t=t.replace(/\s*binômes$/,"")}
+if(t==="libre")return{t:"libre",sig};
+if(m=/^pause (\S+)$/.exec(t)){const d=sec(m[1]);if(!d)ko();return{t:"pause",dur:d}}
+if(m=/^(\d+) départ (\S+)(?: récup (\S+))?$/.exec(t)){const n=+m[1],d=sec(m[2]),r=m[3]?sec(m[3]):0;if(!n||n>50||!d||r!==r)ko();return{t:"departs",n,dur:d,recup:r}}
+if(m=/^(\d+) x (.+?)(?: repos (.+))?$/.exec(t)){const n=+m[1],d=temps(m[2]),r=temps(m[3]);if(!n||n>50||!d.length||d.some(x=>!x)||r.some(x=>!x)||(n>1&&!r.length))ko();return{t:"series",n,durs:d,repos:r,bin,sig}}ko()};
+const CATS=["Échauffement","Technique","Dynamique","Statique","Récupération","Autre"];
+const devine=n=>/récup/i.test(n)?"Récupération":/échauff|fartlek/i.test(n)?"Échauffement":/statique|apnées longues|hypercapnie|relax/i.test(n)?"Statique":/demi-tour|technique|position|planche|canard/i.test(n)?"Technique":/séries|dynamique/i.test(n)?"Dynamique":"Autre";
+// Une séance est soit statique, soit dynamique.
+const DISC={dynamique:"Dynamique",statique:"Statique"},discipline=s=>s.disc in DISC?s.disc:/statique/i.test(s.note+" "+s.titre)||(s.ex||s.et||[]).filter(e=>e.cat==="Statique").length>(s.ex||s.et||[]).filter(e=>e.cat==="Dynamique").length?"statique":"dynamique";
+const lire=t=>{const d={id:id(),titre:"Séance",note:"",debut:"21:00",fin:"22:30",ex:[]};let e=null;
+for(const brut of t.split("\n")){const l=brut.trim();if(!l)continue;
+if(l.startsWith("## ")){const[n,m]=l.slice(3).split("|");e={id:id(),nom:n.trim(),cat:devine(n),min:parseInt(m)||5,lignes:[],ch:null};d.ex.push(e)}
+else if(l.startsWith("# ")){const[n,m]=l.slice(2).split("|");d.titre=n.trim();d.note=(m||"").trim();const q=/,?\s*encadrant : ([^|]+)$/.exec(d.note);if(q){d.enc=q[1].trim();d.note=d.note.slice(0,q.index)}const x=/(\d\d:\d\d)\s*-\s*(\d\d:\d\d)/.exec(m||"");if(x){d.debut=x[1];d.fin=x[2];d.note=d.note.replace(x[0],"").replace(/^[\s,]+|[\s,]+$/g,"")}}
+else if(!e)throw"Le texte doit contenir une ligne « ## Étape | durée »";
+else if(l[0]===">"){const c=lireCh(l);if(e.ch){d.ex.push(e={...e,id:id(),nom:e.nom+" (suite)",lignes:[],ch:c})}else e.ch=c}
+else e.lignes.push(l)}
+if(!d.ex.length)throw"Aucune étape trouvée";d.disc=discipline(d);d.note=d.note.replace(/^(statique|dynamique)(,\s*|$)/i,"");return d};
+const ecrire=s=>[`# ${s.titre} | ${s.debut}-${s.fin}, ${discipline(s)}${s.note?", "+s.note:""}${s.enc?", encadrant : "+s.enc:""}`,...s.ex.map(e=>[`## ${e.nom} | ${e.min}`,...e.lignes,ligneCh(e.ch)].filter(Boolean).join("\n"))].join("\n");
+const X=(nom,cat,min,lignes,ch)=>({id:id(),nom,cat,min,lignes:lignes?lignes.split("\n"):[],ch:ch?lireCh(ch):null});
+/* ---------- contenu de départ ---------- */
+const BIB=()=>[
+X("Introduction","Autre",5,"Objectif de la séance\n! Aucune hyperventilation\n! Sortir avant est toujours permis"),
+X("250 m crawl","Échauffement",8,"Accélérer légèrement à chaque longueur"),
+X("Fartlek 50 m","Échauffement",3,"Une demi-longueur en apnée, une demi-longueur de récupération\nRégularité, fluidité, oreilles"),
+X("Apnées progressives","Échauffement",7,"Ne pas forcer\n! Un encadrant surveille","3 x 0:30 0:45 1:00 repos 1:00"),
+X("Demi-tours","Technique",10,"3 ou 4 demi-tours, petit puis grand bain\nContact avec le bord, pas de geste parasite"),
+X("Position avec planche","Technique",15,"4 x 25 m, 4 inspirations\n4 x 25 m avec planche\n4 x 25 m\nCompter les coups de palmes avant et après\n! Sécurité par le précédent"),
+X("Canards","Technique",10,"Canards et sorties propres\nOreilles"),
+X("8 x 25 m, inspirations comptées","Dynamique",20,"6-5-4-3-4-5-6 inspirations\n! Départ dans les palmes du précédent, qui assure la sécurité"),
+X("4 x 50 m, départ 3 min","Dynamique",15,"Version plus facile : 25 m\n! Sécurité par le précédent, 30 s d'écart entre nageurs","4 départ 3:00 récup 2:00"),
+X("Relaxation, body scan","Statique",10,"Être déplacé par son binôme\nLe moins de mouvements possible\nEssai des signaux dans les deux sens"),
+X("Statique hypercapnie, 8 x 1 min","Statique",15,"! Pas de lestage, maintien de la ronde\n! Signal toutes les 15 s, reprise d'air","8 x 1:00 repos 1:30 1:15 1:00 0:45 0:45 0:30 0:30 signal 0:15"),
+X("Statique en binômes, 1 min à 2 min 30","Statique",25,"Ne pas forcer, durées à adapter à chacun\n! Pas de lestage, l'un surveille, l'autre fait l'apnée\n! Signaux convenus avant de commencer","4 x 1:00 1:30 2:00 2:30 repos 1:00 binômes signal 0:15"),
+X("Statique, chrono libre","Statique",10,"Durée visée annoncée avant de partir\n! Pas de lestage, un surveillant par apnéiste","libre signal 0:15"),
+X("Récupération calme","Récupération",5,"Respiration contrôlée","pause 5:00"),
+X("50 m dos","Récupération",5,"Bras le long du corps, bien souffler"),
+X("Conclusion","Autre",5,"Débriefing")].map((e,i)=>({...e,id:"type-"+(i+1)}));
+const M1=`# Demi-tours et hypercapnie | 21:00-22:30, dynamique
+## Introduction | 5
+Objectif : demi-tours et séries
+! Aucune hyperventilation
+! Sortir avant est toujours permis
+## Échauffement | 15
+250 m crawl, accélérer légèrement à chaque longueur
+50 m fartlek
+4 x 25 m, 10 respirations maximum
+## Demi-tours | 10
+3 ou 4 demi-tours, petit puis grand bain
+Contact avec le bord, pas de geste parasite
+## Récupération | 5
+Retour et briefing
+## Séries 1 | 20
+8 x 25 m, 6-5-4-3-4-5-6 inspirations
+! Départ dans les palmes du précédent, qui assure la sécurité
+## Récupération | 5
+Nage libre, très relâché
+## Séries 2 | 20
+4 x 50 m, départ toutes les 3 minutes
+Version plus facile : 25 m
+! Sécurité par le précédent, 30 s d'écart entre nageurs
+> 4 départ 3:00 récup 2:00
+## Récupération | 5
+50 m dos, bras le long du corps
+## Conclusion | 5
+Débriefing`,M2=`# Relaxation et statique | 21:00-22:30, statique
+## Introduction | 5
+Présentation, objectifs
+! Pas de lestage, pas d'hyperventilation
+! On ne lâche jamais la ronde
+## Échauffement | 15
+4 tours crawl, 4 longueurs brasse
+Être déplacé par son binôme
+Essai des signaux dans les deux sens
+> 3 x 0:30 0:45 1:00 repos 1:00
+## Statique hypercapnie | 15
+8 apnées de 1 minute
+! Maintien de la ronde, reprise d'air
+> 8 x 1:00 repos 1:30 1:15 1:00 0:45 0:45 0:30 0:30 signal 0:15
+## Récupération | 5
+Respiration calme
+> pause 5:00
+## Statique en binômes | 35
+Ne pas forcer, durées à adapter à chacun
+! L'un surveille, l'autre fait l'apnée
+> 4 x 1:00 1:30 2:00 2:30 repos 1:00 binômes signal 0:15
+## Récupération | 5
+4 x 30 s, respiration contrôlée
+> 4 x 0:30 repos 0:30
+## Conclusion | 5
+Débriefing`;
+/* ---------- données ---------- */
+const cle="bassin-2";let DB=null;
+const neuf=()=>{let s=[];try{for(const t of JSON.parse(localStorage.getItem("bassin-1"))||[])try{s.push(lire(t))}catch{}}catch{}
+if(!s.length)s=[M1,M2].map((m,i)=>{const x=lire(m);x.id="modele-"+(i+1);x.ex.forEach((e,j)=>e.id=x.id+"-"+j);return x});else if(!s.some(x=>/binômes/.test(ecrire(x))))s.push({...lire(M2),titre:"Relaxation et statique, en binômes"});return{seances:s,biblio:BIB(),bilans:[],cours:null,moi:"",sync:{}}};
+try{DB=JSON.parse(localStorage.getItem(cle))}catch{}
+let memoire=true;const range=()=>{try{localStorage.setItem(cle,JSON.stringify(DB))}catch{memoire=false}};
+const garde=()=>{range();clearTimeout(minuteur);minuteur=setTimeout(envoie,1500)};
+const montre=(...c)=>{$("app").replaceChildren(...c.flat().filter(Boolean));scrollTo(0,0)};
+const page=(titre,retour,...c)=>montre(h("div",{cls:"page"},retour&&B("‹ Retour",retour,"lien"),h("h2",{style:"margin-top:"+(retour?6:26)+"px"},titre),...c));
+const total=s=>s.ex.reduce((a,e)=>a+e.min,0);
+const creneau=s=>{const f=t=>{const[a,b]=(t||"0:0").split(":").map(Number);return a*60+b};return(f(s.fin)-f(s.debut)+1440)%1440};
+const champ=(txt,p,t="input")=>h("label",{},txt,h(t,p));
+/* ---------- enregistrement en ligne ----------
+ Seulement quand la page vient du serveur. Le téléphone garde toujours sa copie :
+ on envoie ce qui a changé depuis le dernier échange, et on reçoit le reste à l'accueil. */
+const API=location.protocol==="file:"?"":"/api",G=["seances","biblio","bilans"];let minuteur=0,envoi=false,encore=false,etat="",recu=0;
+const dit=t=>{etat=t;const e=$("sync");if(e)e.textContent=t};
+const attente=()=>{const o=[],vus=new Set();for(const g of G)for(const x of DB[g]){const k=g+"/"+x.id,j=JSON.stringify(x);vus.add(k);if(DB.sync[k]!==j)o.push([k,j])}for(const k in DB.sync)if(!vus.has(k))o.push([k,null]);return o};
+const envoie=async()=>{if(!API||!recu)return;if(envoi){encore=true;return}envoi=true;try{for(const[k,j]of attente()){const r=await fetch(API+"/"+k,{method:j===null?"DELETE":"PUT",headers:{"X-Apnea-Deck":"1","Content-Type":"application/json"},body:j===null?undefined:j});if(!r.ok)throw r.status;if(j===null)delete DB.sync[k];else DB.sync[k]=j}range();dit("Enregistré en ligne.")}catch{dit("Pas encore envoyé : gardé sur ce téléphone.")}envoi=false;if(encore){encore=false;envoie()}};
+const recoit=async()=>{if(!API)return;try{const r=await fetch(API,{cache:"no-store"});if(!r.ok||!/json/.test(r.headers.get("Content-Type")))throw 0;const d=await r.json();
+if(!$("accueil"))return;const suppr=new Set(d.supprimes);let change=false;
+for(const g of G){const l=new Map(DB[g].map(x=>[x.id,x]));for(const s of d[g]||[]){const k=g+"/"+s.id,j=JSON.stringify(s),a=l.get(s.id),ja=a&&JSON.stringify(a);if(ja===j){DB.sync[k]=j;continue}
+if(!a){if(DB.sync[k])continue;DB[g].push(s);DB.sync[k]=j;change=true}else if(DB.sync[k]===ja||!DB.sync[k]&&/^(type|modele)-/.test(s.id)){DB[g][DB[g].indexOf(a)]=s;DB.sync[k]=j;change=true}}
+DB[g]=DB[g].filter(x=>{const k=g+"/"+x.id;if(!suppr.has(k)||DB.sync[k]&&DB.sync[k]!==JSON.stringify(x))return true;delete DB.sync[k];change=true;return false})}
+recu=1;range();dit("Enregistré en ligne.");if(change)accueil(true);envoie()}catch{dit("Pas de connexion : tout reste sur ce téléphone.")}};
+addEventListener("online",()=>recu?envoie():recoit());
+const encadrants=()=>[...new Set([DB.moi,...DB.seances.map(s=>s.enc),...DB.bilans.map(b=>b.enc)].filter(Boolean))].sort((a,b)=>a.localeCompare(b,"fr"));
+let filtre="";
+/* ---------- aide ---------- */
+const AIDE=[
+["Premiers pas",["Saisissez votre prénom dans « Encadrant sur ce téléphone ». Il s'inscrit sur les séances que vous créez.","Touchez le titre d'une séance pour voir ses horaires.","Vérifiez l'heure de début et l'heure de fin, puis touchez « Démarrer la séance ».","Montez le son du téléphone et faites un essai avant l'arrivée du groupe."]],
+["Créer une séance",["Touchez « Nouvelle séance », puis choisissez statique ou dynamique.","Donnez un titre, l'heure de début et l'heure de fin.","Ajoutez des exercices types, ou un exercice libre.","Changez l'ordre avec les flèches.","Si la séance est trop longue, « Ajuster au créneau » raccourcit les exercices. Les récupérations et les chronos ne sont jamais raccourcis.","Pour partir d'une séance existante, touchez « Dupliquer »."]],
+["Pendant la séance",["Le bandeau du haut donne l'heure, l'avance ou le retard, et l'heure de fin estimée. Jaune : en retard, mais la séance finit à l'heure. Rouge : elle finira trop tard.","« Étape suivante » valide l'étape et passe à la suivante. « Passer » la marque comme zappée.","« Programme » montre toute la séance. On peut y passer une étape, changer sa durée, ajouter un exercice ou revenir en arrière.","En retard, « Programme » propose l'étape à passer pour rattraper le temps.","Les boutons sensibles demandent un second appui."]],
+["Les chronos",["Départs réguliers : un bip à chaque départ, pour le dynamique.","Apnées et repos : la durée d'apnée, puis le repos, série après série.","Binômes alternés : A plonge, repos, B plonge, repos. Prévoyez une durée d'étape qui couvre les deux passages.","Chrono libre : il monte jusqu'à l'arrêt.","Trois bips courts annoncent la fin. Le fond devient jaune pendant les 10 dernières secondes.","Le chrono s'arrête si vous ouvrez « Programme » ou « Incident »."]],
+["Exercices types",["« Voir et définir mes exercices » ouvre la bibliothèque, commune à tous les encadrants.","Une consigne par ligne. Mettez ! devant une consigne de sécurité : elle s'affiche en rouge.","Écrivez les durées comme 1:30. Pour une progression, séparez-les par un espace : 1:00 1:30 2:00.","Modifier un exercice type ne change pas les séances déjà créées."]],
+["Bilan",["Il s'ouvre à la fin de la séance et reste facultatif.","Pour chaque étape, choisissez : fait, modifié, remplacé ou zappé. La durée réelle est déjà remplie.","Ajoutez un exercice fait à la place d'un autre, et vos remarques.","« En faire une nouvelle séance » garde ce qui a vraiment été fait.","« Copier le bilan » donne un texte à coller ailleurs."]],
+["Imprimer, PDF ou Word",["Touchez « Imprimer, PDF ou Word » dans une séance, puis vérifiez la date, le lieu et l'objectif.","Pour un PDF, choisissez « Enregistrer au format PDF » à la place de l'imprimante.","La fiche tient sur deux pages : le déroulé, puis la sécurité."]],
+["Sans réseau à la piscine",["Ouvrez la page une fois avec du réseau, puis ajoutez-la à l'écran d'accueil depuis le menu du navigateur.","Sans réseau, elle s'ouvre quand même et garde vos changements sur le téléphone.","Au retour du réseau, ouvrez l'accueil : la ligne « Enregistré en ligne » confirme l'envoi.","Si deux personnes modifient la même séance, la dernière version envoyée remplace l'autre."]],
+["Sécurité et vie privée",["L'application chronomètre, elle ne surveille personne. Chaque apnéiste garde un surveillant.","« Incident » arrête les chronos, note l'heure et affiche les gestes à suivre. Le plan de secours de la piscine passe avant.","Toute personne qui a l'adresse voit et modifie les séances et les bilans. N'y écrivez ni nom d'élève ni information de santé."]]];
+const aide=()=>page("Mode d'emploi",accueil,AIDE.map(([q,l],i)=>h("details",{open:i===0},h("summary",{},q),h("ol",{},l.map(x=>h("li",{},x.replace(/« /g,"«\u00a0").replace(/ ([»:?!])/g,"\u00a0$1")))))),B("Retour à l'accueil",accueil,"fort"));
+/* ---------- accueil ---------- */
+const accueil=deja=>{const noms=encadrants();if(filtre&&!noms.includes(filtre))filtre="";const vues=DB.seances.filter(s=>!filtre||s.enc===filtre),bils=DB.bilans.filter(b=>!filtre||b.enc===filtre);const svg=h("div");svg.innerHTML='<svg viewBox="0 0 400 80" aria-hidden="true"><rect width="400" height="80" fill="#007f9e"/><g stroke-width="7" stroke-dasharray="16 10"><path d="M0 18h400" stroke="#fff"/><path d="M0 62h400" stroke="#ffd400"/></g><g fill="#06222b"><ellipse cx="190" cy="40" rx="42" ry="8"/><circle cx="240" cy="40" r="9"/><path d="M246 36l50 2v4l-50 2zM150 35l-34-10-2 30 36-10z"/></g></svg>';
+montre(h("div",{cls:"page",id:"accueil"},h("div",{cls:"bande"},h("h1",{},"Bord de bassin"),h("p",{},"L'horaire de chaque étape, l'avance ou le retard, les chronos."),svg),
+DB.cours&&h("div",{cls:"alerte"},h("b",{},DB.cours.vue==="bilan"?"Un bilan est commencé.":"Une séance est en cours."),h("div",{cls:"deux"},B("Reprendre",()=>DB.cours.vue==="bilan"?bilan(DB.cours,false):live(),"fort"),B("Abandonner",sur("Confirmer",()=>{DB.cours=null;garde();accueil()})))),
+!memoire&&h("p",{cls:"alerte"},"Ce téléphone n'enregistre rien ici. Copiez vos textes ailleurs avant de fermer."),
+API&&h("p",{id:"sync","aria-live":"polite"},etat||"Connexion au serveur…"),champ("Encadrant sur ce téléphone",{id:"moi",value:DB.moi||"",placeholder:"Votre prénom",onchange:e=>{DB.moi=e.target.value.trim().slice(0,40);garde();accueil(true)}}),
+!DB.seances.some(s=>s.enc)&&!DB.bilans.length&&B("Première visite ? Mode d'emploi",aide,"fort"),h("h2",{},"Séances"),noms.length>1&&h("label",{},"Afficher",h("select",{id:"filtre",onchange:e=>{filtre=e.target.value;accueil(true)}},h("option",{value:"",selected:!filtre},"Tous les encadrants"),noms.map(n=>h("option",{value:n,selected:n===filtre},n)))),h("div",{cls:"pile"},vues.map(s=>h("div",{cls:"ligne"},h("button",{type:"button",onclick:()=>prepare(s)},s.titre,h("small",{},[DISC[discipline(s)],s.enc,s.note,s.debut+" à "+s.fin,total(s)+" min d'exercices"].filter(Boolean).join(", "))),h("div",{cls:"pile",style:"margin:0;gap:6px"},B("Modifier",()=>edite(s)),B("Dupliquer",()=>double(s)))))),
+h("div",{cls:"deux"},B("Nouvelle séance",()=>{const s={id:id(),disc:"",titre:"Ma séance",enc:DB.moi||"",note:"",debut:"21:00",fin:"22:30",ex:[copie(DB.biblio[0]||X("Introduction","Autre",5))]};s.ex[0].id=id();page("Nouvelle séance",accueil,h("p",{},"Quel type de séance ?"),h("div",{cls:"pile"},Object.entries(DISC).map(([v,n])=>B("Apnée "+n.toLowerCase(),()=>{s.disc=v;s.titre="Séance "+n.toLowerCase();DB.seances.push(s);garde();edite(s)},"fort"))))}),B("Coller un texte",importe)),
+h("h2",{},"Exercices types"),h("p",{},DB.biblio.length+" exercices à placer d'un geste dans une séance."),B("Voir et définir mes exercices",()=>biblio(accueil)),
+h("h2",{},"Bilans"),bils.length?h("div",{cls:"pile"},[...bils].sort((a,b)=>b.t0-a.t0).map(b=>B(h("span",{},b.titre,h("small",{},[new Date(b.t0).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"}),b.enc].filter(Boolean).join(", "))),()=>bilan(b,true)))):h("p",{},"Les bilans enregistrés apparaîtront ici."),
+h("h2",{},"Aide"),B("Mode d'emploi",aide),h("p",{style:"margin-top:28px"},h("b",{},"À savoir. "),"Cet outil chronomètre, il ne surveille personne. Il ne remplace ni la sécurité à l'eau ni votre jugement."),API&&h("p",{},"Les séances et les bilans sont visibles et modifiables par toute personne qui a l'adresse. N'y écrivez ni nom d'élève ni information de santé.")));if(deja!==true)recoit()};
+// La copie prend le nom de l'encadrant de ce téléphone et se place juste après l'originale.
+const double=s=>{const c=copie(s);c.id=id();c.titre+=" (copie)";if(DB.moi)c.enc=DB.moi;DB.seances.splice(DB.seances.indexOf(s)+1,0,c);garde();edite(c)};
+const importe=()=>page("Coller un texte",accueil,h("p",{},"Demandez à Claude une séance « au format Bord de bassin », puis collez-la ici."),champ("Texte",{id:"imp",rows:14,placeholder:"# Titre | 21:00-22:30\n## Échauffement | 15\n250 m crawl\n! Consigne de sécurité\n> 4 départ 3:00 récup 2:00"},"textarea"),h("p",{id:"av",cls:"avis"}),B("Ajouter",()=>{try{const s=lire($("imp").value);s.enc??=DB.moi||"";DB.seances.push(s);garde();edite(s)}catch(x){$("av").textContent=typeof x==="string"?x:"Texte illisible"}},"fort"));
+/* ---------- séance : modifier ---------- */
+const edite=s=>{const maj=()=>{garde();const y=scrollY;edite(s);scrollTo(0,y)};
+const l=s.ex.map((e,i)=>h("div",{cls:"carte"},h("h3",{},e.nom),h("small",{},`${e.min} min, ${e.cat}${e.ch?", avec chrono":""}`),h("div",{cls:"petits"},B("Modifier",()=>exo(e,()=>edite(s),x=>{s.ex[i]=x;garde();edite(s)})),i>0&&h("button",{type:"button","aria-label":"Monter "+e.nom,onclick:()=>{s.ex.splice(i-1,0,s.ex.splice(i,1)[0]);maj()}},"↑"),i<s.ex.length-1&&h("button",{type:"button","aria-label":"Descendre "+e.nom,onclick:()=>{s.ex.splice(i+1,0,s.ex.splice(i,1)[0]);maj()}},"↓"),B("Retirer",sur("Sûr ?",()=>{s.ex.splice(i,1);maj()})))));
+page("Ma séance",accueil,champ("Titre",{id:"ti",value:s.titre,oninput:e=>{s.titre=e.target.value;garde()}}),h("label",{},"Type d'apnée",h("select",{id:"di",onchange:e=>{s.disc=e.target.value;garde()}},Object.entries(DISC).map(([v,n])=>h("option",{value:v,selected:v===discipline(s)},n)))),h("label",{},"Encadrant",h("input",{id:"en",value:s.enc||"",list:"encs",oninput:e=>{s.enc=e.target.value.trim().slice(0,60);garde()}}),h("datalist",{id:"encs"},encadrants().map(n=>h("option",{value:n})))),champ("Remarque",{id:"no",value:s.note,oninput:e=>{s.note=e.target.value;garde()}}),
+h("div",{cls:"deux"},champ("Début",{id:"de",type:"time",value:s.debut,onchange:e=>{if(e.target.value){s.debut=e.target.value;maj()}}}),champ("Fin",{id:"fi",type:"time",value:s.fin,onchange:e=>{if(e.target.value){s.fin=e.target.value;maj()}}})),bilanTemps(s,maj),l,
+h("div",{cls:"deux"},B("+ Exercice type",()=>biblio(()=>edite(s),x=>{s.ex.push(x);garde();edite(s);scrollTo(0,1e6)},discipline(s)),"fort"),B("+ Exercice libre",()=>exo(X("",DISC[discipline(s)],10),()=>edite(s),x=>{s.ex.push(x);garde();edite(s)}))),
+h("div",{cls:"pile"},B("Lancer cette séance",()=>prepare(s),"fort"),B("Imprimer, PDF ou Word",()=>exporte(s,()=>edite(s))),B("Copier le texte",()=>texte(ecrire(s),()=>edite(s))),B("Dupliquer",()=>double(s)),B("Supprimer la séance",sur("Confirmer la suppression",()=>{DB.seances=DB.seances.filter(x=>x!==s);garde();accueil()}))))};
+const bilanTemps=(s,maj)=>{const d=creneau(s)-total(s);return h("div",{cls:d<0?"alerte":""},h("p",{},`Créneau de ${creneau(s)} min, exercices : ${total(s)} min. `,h("b",{},d===0?"Tout rentre juste.":d>0?`${d} min de marge.`:`${-d} min de trop.`)),
+d<0&&B("Ajuster au créneau",()=>{ajuste(s);maj()}))};
+// Réduit les étapes sans jamais passer sous la durée du chrono, ni toucher aux récupérations.
+const ajuste=s=>{let g=total(s)-creneau(s);const mini=e=>Math.max(3,Math.ceil(dureeCh(e.ch)/60)),l=s.ex.filter(e=>e.cat!=="Récupération");for(let t=0;g>0&&t<500;t++){const e=l.filter(x=>x.min>mini(x)).sort((a,b)=>b.min-a.min)[0];if(!e)break;e.min--;g--}};
+const texte=(t,r)=>{const m=h("p",{cls:"avis","aria-live":"polite"});page("Texte à copier",r,h("textarea",{id:"tx",rows:16,readOnly:true,value:t,"aria-label":"Texte"}),B("Copier",()=>{const z=$("tx");z.focus();z.select();const ko=()=>{let ok=false;try{ok=document.execCommand("copy")}catch{}m.textContent=ok?"Copié.":"Le texte est sélectionné : appuyez longuement pour le copier."};navigator.clipboard?.writeText?navigator.clipboard.writeText(t).then(()=>m.textContent="Copié.",ko):ko()},"fort"),m)};
+/* ---------- fiche à imprimer, au format du club ---------- */
+const clairCh=c=>{if(!c)return"";const f=l=>[...new Set(l)].length===1?aff(l[0]):l.map(aff).join(" / "),s=c.sig?`, signal toutes les ${aff(c.sig)}`:"";
+return c.t==="departs"?`Chrono : ${c.n} départs, un toutes les ${aff(c.dur)}${c.recup?`, puis ${aff(c.recup)} de récupération`:""}`:c.t==="pause"?`Chrono : ${aff(c.dur)}`:c.t==="libre"?"Chrono libre"+s:`Chrono : ${c.n} x ${f(c.durs)}${c.repos.length?`, repos ${f(c.repos)}`:""}${c.bin?", en binômes alternés":""}${s}`};
+const SECU=[["Avant l'apnée",["Pas d'hyperventilation"]],["Pendant l'apnée",["Sortir avant est toujours permis","On n'accélère pas pour finir"]],["Protocole de sortie",["Appui, prise d'air qu'on garde, respiration","Signe OK + « OK tout va bien »"]],["En cas de problème",["Sortir de l'eau, maintien des voies aériennes","Alerte : poste de secours, 15 ou 112","Oxygène, DAE si besoin"]]];
+const fiche=(s,o)=>{const j=new Date(o.date+"T12:00").toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"long",year:"numeric"});let q=aujourd(s.debut),n=0;
+const l=s.ex.map(e=>{const a=q;q+=e.min*6e4;const ex=[...e.lignes.filter(x=>x[0]!=="!"),clairCh(e.ch)].filter(Boolean),se=e.lignes.filter(x=>x[0]==="!").map(x=>x.slice(1).trim());n+=Math.max(1,Math.ceil(e.nom.length/16),ex.reduce((z,x)=>z+Math.ceil(x.length/52),0),se.reduce((z,x)=>z+Math.ceil(x.length/46),0));return{nom:e.nom,ex,se,h:`${hm(a)} - ${hm(q)}`,min:e.min}});
+return{titre:`Séance d'apnée ${discipline(s)} du ${j}${o.lieu?" – "+o.lieu:""}`,obj:"Objectif du jour : "+(o.obj||s.titre),pied:s.enc||"",jour:"Séance d'apnée du "+j,l,total:total(s),pt:n<=17?16:n<=20?14.5:n<=24?13:n<=30?11:9.5}};
+const vueFiche=f=>{const T=(...c)=>h("table",{},h("tbody",{},c)),R=(...c)=>h("tr",{},c),tete=()=>T(R(h("td",{cls:"t"},f.titre)),R(h("td",{cls:"t"},f.obj))),pp=(l,c)=>l.map(x=>h("p",{cls:c||""},x));
+return h("div",{id:"fiche",style:`--c:${f.pt}pt`},h("div",{},tete(),T(R(["Étape","Exercice","Recommandations / Sécurité","Horaire","Durée"].map(x=>h("th",{},x))),f.l.map(e=>R(h("th",{},e.nom),h("td",{},pp(e.ex)),h("td",{},pp(e.se,"r")),h("td",{cls:"d"},e.h),h("td",{cls:"d"},e.min+"’"))),R(h("th",{}),h("td",{}),h("td",{}),h("td",{cls:"d"},"Total"),h("td",{cls:"d"},h("b",{},f.total+"’")))),
+h("div",{cls:"p2",style:"--c:15pt"},tete(),T(R(["Sujet","","Recommandations / Sécurité"].map(x=>h("th",{},x))),R(h("th",{},"Prérequis sécurité"),h("td",{},pp(["O2","POS","Sac de secours","Moyen de communication"])),h("td",{})),SECU.map(([a,b],i)=>R(h("th",{},i?"":"Sécurité"),h("td",{},a),h("td",{},pp(b)))),R(h("th",{style:"height:110px"},"Notes"),h("td",{}),h("td",{}))),h("p",{},[f.jour,f.pied].filter(Boolean).join(", ")))))};
+// Fichier Word écrit à la main : un zip sans compression de quelques fichiers XML.
+const word=f=>{const E=x=>String(x).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g,"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"),W='xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+const P=(x,o={})=>`<w:p><w:pPr><w:spacing w:before="0" w:after="0"/>${o.c?'<w:jc w:val="center"/>':""}</w:pPr><w:r><w:rPr><w:rFonts w:ascii="Times New Roman" w:hAnsi="Times New Roman" w:cs="Times New Roman"/>${o.g?"<w:b/>":""}${o.i?"<w:i/>":""}<w:color w:val="${o.k||"000000"}"/><w:sz w:val="${Math.round((o.s||f.pt)*2)}"/></w:rPr><w:t xml:space="preserve">${E(x)}</w:t></w:r></w:p>`;
+const C=(w,fond,l,o)=>`<w:tc><w:tcPr><w:tcW w:w="${w}" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="${fond}"/><w:vAlign w:val="center"/></w:tcPr>${(l.length?l:[""]).map(x=>P(x,o)).join("")}</w:tc>`;
+const L=(c,o="")=>`<w:tr><w:trPr><w:cantSplit/>${o}</w:trPr>${c}</w:tr>`,TB=(g,r)=>`<w:tbl><w:tblPr><w:tblW w:w="${g.reduce((a,b)=>a+b)}" w:type="dxa"/><w:jc w:val="center"/><w:tblBorders>${["top","left","bottom","right","insideH","insideV"].map(b=>`<w:${b} w:val="single" w:sz="4" w:space="0" w:color="FFFFFF"/>`).join("")}</w:tblBorders><w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="80" w:type="dxa"/><w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>${g.map(x=>`<w:gridCol w:w="${x}"/>`).join("")}</w:tblGrid>${r}</w:tbl>`;
+const F="4BACC6",z=i=>i%2?"DAEEF3":"B6DDE8",b={g:1,k:"FFFFFF"},g=[2300,5900,4900,1700,900],g2=[2300,5200,8200];
+const t1=TB(g,L(["Étape","Exercice","Recommandations / Sécurité","Horaire","Durée"].map((x,i)=>C(g[i],F,[x],i>2?{...b,s:Math.min(f.pt,11)}:b)).join(""),"<w:tblHeader/>")+f.l.map((e,i)=>L(C(g[0],F,[e.nom],b)+C(g[1],z(i),e.ex)+C(g[2],z(i),e.se,{k:"FF0000"})+C(g[3],z(i),[e.h],{i:1,s:Math.min(f.pt,12)})+C(g[4],z(i),[e.min+"’"],{i:1}))).join("")+L(C(g[0],F,[])+C(g[1],z(f.l.length),[])+C(g[2],z(f.l.length),[])+C(g[3],z(f.l.length),["Total"],{i:1})+C(g[4],z(f.l.length),[f.total+"’"],{i:1,g:1})));
+const s={s:15},t2=TB(g2,L(["Sujet","","Recommandations / Sécurité"].map((x,i)=>C(g2[i],F,[x],{...b,s:15})).join(""))+L(C(g2[0],F,["Prérequis sécurité"],{...b,s:15})+C(g2[1],z(0),["O2","POS","Sac de secours","Moyen de communication"],s)+C(g2[2],z(0),[],s))+SECU.map(([a,l],i)=>L(C(g2[0],F,[i?"":"Sécurité"],{...b,s:15})+C(g2[1],z(i+1),[a],s)+C(g2[2],z(i+1),l,s))).join("")+L(C(g2[0],F,["Notes"],{...b,s:15})+C(g2[1],z(5),[],s)+C(g2[2],z(5),[],s),'<w:trHeight w:val="1800" w:hRule="atLeast"/>'));
+const x='<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',RT="http://schemas.openxmlformats.org/officeDocument/2006/relationships",CT="application/vnd.openxmlformats-officedocument.wordprocessingml.";
+const fichiers={"[Content_Types].xml":`${x}<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="${CT}document.main+xml"/><Override PartName="/word/header1.xml" ContentType="${CT}header+xml"/><Override PartName="/word/footer1.xml" ContentType="${CT}footer+xml"/></Types>`,
+"_rels/.rels":`${x}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${RT}/officeDocument" Target="word/document.xml"/></Relationships>`,
+"word/_rels/document.xml.rels":`${x}<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="${RT}/header" Target="header1.xml"/><Relationship Id="rId2" Type="${RT}/footer" Target="footer1.xml"/></Relationships>`,
+"word/header1.xml":`${x}<w:hdr ${W}>${TB([15700],[f.titre,f.obj].map(y=>L(C(15700,F,[y.toUpperCase()],{...b,s:16,c:1}))).join(""))}${P("",{s:8})}</w:hdr>`,
+"word/footer1.xml":`${x}<w:ftr ${W}>${P([f.jour,f.pied].filter(Boolean).join("     "),{s:9,c:1})}</w:ftr>`,
+"word/document.xml":`${x}<w:document ${W}><w:body>${t1}<w:p><w:pPr><w:pageBreakBefore/><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr></w:p>${t2}${P("",{s:2})}<w:sectPr><w:headerReference w:type="default" r:id="rId1"/><w:footerReference w:type="default" r:id="rId2"/><w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/><w:pgMar w:top="567" w:right="567" w:bottom="567" w:left="567" w:header="454" w:footer="340" w:gutter="0"/></w:sectPr></w:body></w:document>`};
+const crc=u=>{let c=-1;for(const y of u){c^=y;for(let i=0;i<8;i++)c=c>>>1^(c&1?0xEDB88320:0)}return~c>>>0},enc=new TextEncoder(),m=[],fin=[];let pos=0;const N=(...v)=>{const o=[];for(const[val,t]of v)for(let i=0;i<t;i++)o.push(val>>>8*i&255);return new Uint8Array(o)};
+for(const[k,v]of Object.entries(fichiers)){const n=enc.encode(k),d=enc.encode(v),h0=[[20,2],[0x800,2],[0,2],[0,2],[0x21,2],[crc(d),4],[d.length,4],[d.length,4],[n.length,2],[0,2]],t=N([0x04034b50,4],...h0);m.push(t,n,d);fin.push(N([0x02014b50,4],[20,2],...h0,[0,2],[0,2],[0,2],[0,4],[pos,4]),n);pos+=t.length+n.length+d.length}
+const taille=fin.reduce((a,y)=>a+y.length,0),nb=Object.keys(fichiers).length;return new Blob([...m,...fin,N([0x06054b50,4],[0,2],[0,2],[nb,2],[nb,2],[taille,4],[pos,4],[0,2])],{type:CT+"document"})};
+const exporte=(s,retour)=>{const d=new Date();while(d.getDay()!==2)d.setDate(d.getDate()+1);const iso=x=>x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0"),o={date:iso(d),lieu:DB.lieu??"",obj:s.titre},z=h("div"),r=()=>z.replaceChildren(vueFiche(fiche(s,o))),ici=!!API||location.protocol==="file:";
+page("Imprimer la séance",retour,h("div",{cls:"deux"},champ("Date",{id:"xd",type:"date",value:o.date,onchange:e=>{if(e.target.value){o.date=e.target.value;r()}}}),champ("Lieu",{id:"xl",value:o.lieu,oninput:e=>{o.lieu=e.target.value;DB.lieu=o.lieu;range();r()}})),champ("Objectif du jour",{id:"xo",value:o.obj,oninput:e=>{o.obj=e.target.value;r()}}),
+ici?h("div",{cls:"pile"},B("Imprimer ou enregistrer en PDF",()=>window.print(),"fort"),B("Télécharger en Word",()=>{const u=URL.createObjectURL(word(fiche(s,o))),n=s.titre.normalize("NFD").replace(/[^a-zA-Z0-9]+/g,"-").replace(/^-|-$/g,"");const a=h("a",{href:u,download:o.date.replaceAll("-","")+"-"+(n||"Seance")+".docx"});document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),6e4)})):h("p",{cls:"alerte"},"L'impression et l'export Word marchent depuis votre serveur, pas depuis cette page Claude."),
+h("p",{},"Aperçu : deux pages A4 en paysage, le déroulé puis la sécurité. Pour un PDF, choisissez « Enregistrer au format PDF » comme imprimante."),z);r()};
+/* ---------- bibliothèque ---------- */
+const biblio=(retour,choisir,disc)=>page(choisir?"Choisir un exercice":"Mes exercices types",retour,
+B(choisir?"+ Exercice libre":"+ Nouvel exercice type",()=>exo(X("",DISC[disc]||"Dynamique",10),()=>biblio(retour,choisir,disc),x=>{if(choisir)choisir(x);else{DB.biblio.push(x);garde();biblio(retour)}}),choisir?"":"fort"),
+(disc?CATS.filter(c=>c!==(disc==="statique"?"Dynamique":"Statique")).sort((a,b)=>(b===DISC[disc])-(a===DISC[disc])):CATS).map(c=>{const l=DB.biblio.filter(e=>e.cat===c);return l.length&&[h("h2",{},c),h("div",{cls:"pile"},l.map(e=>{const b=h("button",{type:"button",onclick:()=>choisir?choisir({...copie(e),id:id()}):exo(e,()=>biblio(retour),x=>{DB.biblio[DB.biblio.indexOf(e)]=x;garde();biblio(retour)},()=>{DB.biblio=DB.biblio.filter(z=>z!==e);garde();biblio(retour)}),style:"text-align:left"},e.nom,h("small",{},`${e.min} min${e.ch?", avec chrono":""}`));return b}))]}).filter(Boolean),disc&&B("Voir tous les exercices",()=>biblio(retour,choisir)));
+/* ---------- formulaire d'exercice ---------- */
+const exo=(e0,retour,ok,suppr)=>{const e=copie(e0),c=e.ch||{},f=l=>(l||[]).map(aff).join(" ");let type=e.ch?(c.t==="series"&&c.bin?"binomes":c.t):"";
+const zone=h("div"),av=h("p",{cls:"avis","aria-live":"polite"});
+const dess=()=>{const sig=()=>champ("Signal sonore toutes les (vide : aucun)",{id:"sig",value:c.sig?aff(c.sig):"",placeholder:"0:15"});zone.replaceChildren(...(type==="departs"?[h("div",{cls:"deux"},champ("Nombre de départs",{id:"n",type:"number",min:1,max:50,value:c.n||4}),champ("Départ toutes les",{id:"dur",value:c.t==="departs"?aff(c.dur):"3:00"})),champ("Récupération après (vide : aucune)",{id:"rec",value:c.recup?aff(c.recup):""})]
+:type==="series"||type==="binomes"?[champ("Nombre d'apnées"+(type==="binomes"?" par personne":""),{id:"n",type:"number",min:1,max:50,value:c.n||4}),champ("Durées, séparées par un espace",{id:"durs",value:f(c.durs)||"1:00"}),champ("Repos, séparés par un espace",{id:"reps",value:f(c.repos)||"1:00"}),h("p",{},"Une seule valeur vaut pour toutes les séries."+(type==="binomes"?" A plonge, repos, B plonge, repos.":"")),sig()]
+:type==="pause"?[champ("Durée",{id:"dur",value:c.t==="pause"?aff(c.dur):"5:00"})]:type==="libre"?[h("p",{},"Le chrono monte jusqu'à l'arrêt."),sig()]:[]))};
+const lit=()=>{const v=i=>$(i)?.value.trim()||"",s=v("sig")?sec(v("sig")):0,n=Math.trunc(+v("n")),bon=x=>x>0;let r=null;
+if(type==="departs")r={t:"departs",n,dur:sec(v("dur")),recup:v("rec")?sec(v("rec")):0};else if(type==="pause")r={t:"pause",dur:sec(v("dur"))};else if(type==="libre")r={t:"libre",sig:s};else if(type)r={t:"series",n,durs:temps(v("durs")),repos:temps(v("reps")),bin:type==="binomes",sig:s};
+if(!r)return null;if("n"in r&&!(n>=1&&n<=50))throw"Indiquez un nombre entre 1 et 50.";if("dur"in r&&!bon(r.dur)||r.recup!==undefined&&!(r.recup>=0)||s!==0&&!bon(s))throw"Écrivez les durées comme 1:30.";
+if(r.t==="series"&&(!r.durs.length||!r.durs.every(bon)||!r.repos.every(bon)||((r.n>1||r.bin)&&!r.repos.length)))throw"Écrivez les durées et les repos comme 1:00 1:30 2:00.";return r};
+const sel=h("select",{id:"ty",onchange:x=>{type=x.target.value;dess()}},[["","Aucun"],["departs","Départs réguliers (dynamique)"],["series","Apnées et repos (statique ou séries)"],["binomes","Statique en binômes alternés"],["libre","Chrono libre"],["pause","Compte à rebours"]].map(([v,t])=>h("option",{value:v,selected:v===type},t)));
+page(e0.nom||"Nouvel exercice",retour,champ("Nom",{id:"nm",value:e.nom}),h("div",{cls:"deux"},h("label",{},"Type",h("select",{id:"ca"},CATS.map(x=>h("option",{selected:x===e.cat},x)))),champ("Durée en minutes",{id:"mi",type:"number",min:1,max:240,value:e.min})),
+champ("Consignes, une par ligne (! devant une consigne de sécurité)",{id:"li",rows:6,value:e.lignes.join("\n")},"textarea"),h("label",{},"Chrono",sel),zone,av,
+B("Enregistrer",()=>{try{const ch=lit(),nom=$("nm").value.trim(),m=Math.trunc(+$("mi").value);if(!nom)throw"Donnez un nom à l'exercice.";if(!(m>0&&m<=240))throw"Indiquez une durée en minutes.";const d=Math.ceil(dureeCh(ch)/60);if(d>m&&!av.dataset.vu){av.dataset.vu=1;$("mi").value=d;throw`Le chrono dure ${d} min : j'ai corrigé la durée. Enregistrez de nouveau.`}
+ok({...e,nom,cat:$("ca").value,min:m,lignes:$("li").value.split("\n").map(x=>x.trim()).filter(Boolean),ch})}catch(x){av.textContent=String(x)}},"fort"),suppr&&h("div",{cls:"pile"},B("Supprimer cet exercice type",sur("Confirmer",suppr))));dess()};
+/* ---------- lancement ---------- */
+const aujourd=t=>{const[a,b]=t.split(":").map(Number),d=new Date();d.setHours(a,b,0,0);return+d};
+const prepare=s=>{const p=copie(s),z=h("div"),r=()=>{const t0=aujourd(p.debut);let t=t0;const ecart=Date.now()-t0;z.replaceChildren(bilanTemps(p,r),h("div",{},p.ex.map(e=>{const a=t;t+=e.min*6e4;return h("div",{cls:"carte"},h("h3",{},`${hm(a)} à ${hm(t)}`),e.nom,h("small",{},e.min+" min"))})),h("div",{cls:"pile"},B("Imprimer, PDF ou Word",()=>exporte(p,()=>prepare(s)))),
+Math.abs(ecart)>72e5&&h("div",{cls:"alerte"},h("p",{},"Il est "+hm(Date.now())+", loin de l'heure de début."),B("Caler le début sur maintenant",()=>{const c=creneau(p);p.debut=hm(Date.now());p.fin=hm(Date.now()+c*6e4);$("pd").value=p.debut;$("pf").value=p.fin;r()})),
+B("Démarrer la séance",()=>{son();let q=aujourd(p.debut);const deb=q;DB.cours={id:id(),src:s.id,titre:p.titre,disc:discipline(p),enc:DB.moi||p.enc||"",vue:"live",t0:deb,fin:deb+creneau(p)*6e4,k:0,note:"",et:p.ex.map((e,i)=>{const o={...copie(e),id:id(),st:i?"avenir":"cours",pd:q,pf:q+=e.min*6e4,pmin:e.min,rd:i?null:Date.now(),rf:null};return o})};const x=s.debut!==p.debut||s.fin!==p.fin;if(x&&Math.abs(Date.now()-aujourd(s.debut))<=72e5){s.debut=p.debut;s.fin=p.fin}garde();live()},"fort"))};
+if(!p.ex.length){edite(s);return}
+page(s.titre,accueil,h("div",{cls:"deux"},champ("Heure de début",{id:"pd",type:"time",value:p.debut,onchange:e=>{if(e.target.value){p.debut=e.target.value;r()}}}),champ("Heure de fin",{id:"pf",type:"time",value:p.fin,onchange:e=>{if(e.target.value){p.fin=e.target.value;r()}}})),z);r()};
+/* ---------- séance en direct ---------- */
+let ctx=null,verrou=null,P=[],ph=0,ref=0,reste=0,tourne=false,der=-1,nsig=0;
+const son=()=>{try{ctx??=new(window.AudioContext||webkitAudioContext)();ctx.resume()}catch{}};
+const bip=(f,d)=>{try{navigator.vibrate?.(d*400)}catch{}if(!ctx)return;try{const o=ctx.createOscillator(),g=ctx.createGain();o.frequency.value=f;g.gain.value=.5;o.connect(g);g.connect(ctx.destination);o.start();o.stop(ctx.currentTime+d)}catch{}};
+const eveil=async()=>{try{verrou=await navigator.wakeLock?.request("screen")}catch{}};
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&$("live"))eveil()});
+const finCours=(C,n=Date.now())=>{const e=C.et[C.k];return e&&e.st==="cours"?Math.max(n,e.rd+e.min*6e4):n};
+const estime=C=>{const n=Date.now();return finCours(C,n)+C.et.filter(e=>e.st==="avenir").reduce((a,e)=>a+e.min*6e4,0)};
+// L'écart se mesure sur le programme prévu, ou sur l'heure de fin si le programme débordait déjà.
+const retard=C=>Math.round((estime(C)-Math.min(C.fin,Math.max(...C.et.map(e=>e.pf||0))))/6e4);
+const clore=(C,st)=>{const e=C.et[C.k];if(e&&e.st==="cours"){e.st=st;e.rf=Date.now()}};
+const aller=(i,st="fait")=>{const C=DB.cours;clore(C,st);for(let j=C.k+1;j<i;j++)if(C.et[j].st==="avenir")C.et[j].st="passe";C.k=i;const e=C.et[i];e.st="cours";e.rd??=Date.now();e.rf=null;garde();live()};
+const suivant=st=>{const C=DB.cours,i=C.et.findIndex((e,j)=>j>C.k&&e.st==="avenir");if(i<0)terminer(st);else aller(i,st)};
+const terminer=(st="fait")=>{const C=DB.cours;clore(C,st);for(const e of C.et)if(e.st==="avenir")e.st="passe";tourne=false;C.vue="bilan";C.reelFin=Date.now();try{verrou?.release?.()}catch{}garde();bilan(C,false)};
+const pose=i=>{ph=i;const p=P[i];reste=p?p[1]:0;ref=Date.now()+(p&&p[0]==="libre"?0:reste*1000);der=-1;nsig=0;if(!p)tourne=false};
+const live=()=>{const C=DB.cours,e=C.et[C.k];tourne=false;P=phases(e.ch);const dern=!C.et.some((x,j)=>j>C.k&&x.st==="avenir"),recup=e.cat==="Récupération";
+montre(h("div",{id:"live"},h("div",{cls:"haut"},h("div",{},B("Fin",sur("Sûr ?",()=>terminer())),h("div",{id:"horloge"}),B("Incident",urgence,"danger")),h("div",{id:"ecart",style:"display:block","aria-live":"off"})),
+h("div",{cls:"corps"},h("p",{id:"plage"}),h("h2",{},e.nom),h("ul",{},e.lignes.map(l=>l[0]==="!"?h("li",{cls:"s"},l.slice(1).trim()):h("li",{},l))),
+P.length>0&&h("div",{id:"chrono"},h("div",{id:"phase"}),h("div",{id:"temps"}),h("div",{id:"suite"}),h("div",{cls:"deux"},h("button",{id:"go",type:"button",cls:"fort",onclick:()=>{son();if(!P[ph])pose(0);if(tourne){reste=P[ph][0]==="libre"?(Date.now()-ref)/1000:(ref-Date.now())/1000;tourne=false}else{ref=P[ph][0]==="libre"?Date.now()-reste*1000:Date.now()+reste*1000;tourne=true}dessin()}}),P[0][0]==="libre"?B("Remettre à zéro",()=>{pose(0);tourne=false;dessin()}):B("Série suivante",()=>{if(P[ph])pose(ph+1);dessin()})))),
+h("div",{cls:"bas"},B("Programme",programme),B("Passer",recup?sur("Récup, sûr ?",()=>suivant("passe")):sur("Sûr ?",()=>suivant("passe"))),B(dern?"Terminer":"Étape suivante",x=>tourne?sur("Chrono en cours, sûr ?",()=>suivant("fait"))(x):suivant("fait"),"fort"))));
+if(P.length){pose(0);dessin()}eveil();tic()};
+const dessin=()=>{const c=$("chrono");if(!c)return;const p=P[ph];if(!p){$("phase").textContent="Séries terminées";$("temps").textContent="0:00";$("suite").textContent="Tout le monde fait signe OK ?";c.dataset.e="";$("go").textContent="Recommencer";return}
+const lib=p[0]==="libre",r=tourne?(lib?Date.now()-ref:ref-Date.now())/1000:reste;$("phase").textContent=(p[0]==="depart"&&p[2]===p[3]?"Dernière série":p[4])+(p[3]>1?` · ${p[2]} sur ${p[3]}`:"");
+$("temps").textContent=lib?Math.floor(r/60)+":"+String(Math.floor(r%60)).padStart(2,"0"):aff(r);c.dataset.e=lib?(tourne?"effort":""):tourne&&r<=10?"vite":p[0]==="effort"?"effort":"";
+const q=P[ph+1];$("suite").textContent=lib?"":q?`Ensuite : ${q[0]==="depart"?"départ "+q[2]:q[4].split(",")[0].toLowerCase().replace(/ ([ab])$/,(m,x)=>" "+x.toUpperCase())}, ${aff(q[1])}`:"Dernière phase";$("go").textContent=tourne?(lib?"Arrêter":"Pause"):"Démarrer"};
+const dur=m=>m<60?m+" min":Math.floor(m/60)+" h "+String(m%60).padStart(2,"0"),mots=r=>r===0?"Pile à l'heure":r>0?dur(r)+" de retard":dur(-r)+" d'avance";
+const tic=()=>{const C=DB?.cours;if(!C||!$("horloge"))return;const e=C.et[C.k],n=Date.now(),r=retard(C);$("horloge").textContent=hm(n);$("ecart").textContent=`${mots(r)}. Fin estimée ${hm(estime(C))} pour ${hm(C.fin)}`;$("ecart").dataset.r=estime(C)>=C.fin+6e4?2:r>0?1:0;
+const m=Math.ceil((e.rd+e.min*6e4-n)/6e4);$("plage").textContent=`Étape ${C.k+1} sur ${C.et.length}. ${e.pd?`Prévue ${hm(e.pd)} à ${hm(e.pf)}`:"Ajoutée"}, commencée à ${hm(e.rd)}. `;$("plage").append(h("b",{},m>=0?`Reste ${m} min.`:`Dépassée de ${-m} min.`))};
+setInterval(()=>{if(tourne&&$("chrono")){const sig=DB.cours?.et[DB.cours.k]?.ch?.sig||0,p0=P[ph];
+if(p0?.[0]==="libre"){const s=Math.floor((Date.now()-ref)/1000);if(sig&&Math.floor(s/sig)>nsig){nsig=Math.floor(s/sig);bip(660,.3)}}
+else{let r=(ref-Date.now())/1000;while(tourne&&r<=0){const z=ref;pose(ph+1);const p=P[ph];if(!p){bip(520,.9);break}ref=z+p[1]*1000;r=(ref-Date.now())/1000;bip(p[0]==="repos"?520:1040,.7)}
+const c=Math.ceil(r),p=P[ph];if(tourne&&c<=3&&c>0&&c!==der){der=c;bip(780,.12)}
+if(tourne&&sig&&p[0]==="effort"){const s=Math.floor((p[1]-r)/sig);if(s>nsig&&r>4){nsig=s;bip(660,.3)}}}dessin()}},150);
+setInterval(tic,1000);
+/* ---------- programme : passer, ajouter, ajuster ---------- */
+const programme=()=>{const C=DB.cours,r=retard(C),retour=()=>{live()},maj=()=>{garde();const y=scrollY;programme();scrollTo(0,y)};
+const passables=C.et.filter(e=>e.st==="avenir"&&!["Récupération","Autre"].includes(e.cat)).sort((a,b)=>a.min-b.min),pro=r>0&&(passables.find(e=>e.min>=r)||passables.at(-1));
+let t=finCours(C);const l=C.et.map((e,i)=>{let q="";if(e.st==="avenir"){q=`${hm(t)} à ${hm(t+e.min*6e4)}`;t+=e.min*6e4}else if(e.st==="cours")q=`En cours, jusqu'à ${hm(finCours(C))}`;else q=e.st==="passe"?"Passée":`Faite, ${hm(e.rd)} à ${hm(e.rf)}`;
+return h("div",{cls:"carte "+e.st},h("small",{},q+(e.pd&&e.st!=="passe"?`. Prévu ${hm(e.pd)}`:"")),h("h3",{},e.nom),h("div",{cls:"petits"},
+(e.st==="avenir"||e.st==="cours")&&[h("button",{type:"button","aria-label":"Une minute de moins",onclick:()=>{if(e.min>1){e.min--;maj()}}},"−1"),h("b",{style:"align-self:center"},e.min+" min"),h("button",{type:"button","aria-label":"Une minute de plus",onclick:()=>{e.min++;maj()}},"+1"),B("+5",()=>{e.min+=5;maj()})],
+e.st==="avenir"&&[B("Passer",()=>{e.st="passe";maj()}),B("Y aller",sur("Sûr ?",()=>aller(i)))],e.st==="passe"&&i>C.k&&B("Remettre",()=>{e.st="avenir";maj()}),(e.st==="fait"||e.st==="passe"&&i<C.k)&&B("Y revenir",sur("Sûr ?",()=>aller(i)))))});
+page("Programme",retour,h("p",{cls:r>0?"alerte":""},h("b",{},mots(r)),`. Fin estimée ${hm(estime(C))}, prévue ${hm(C.fin)}.`),
+pro&&h("div",{cls:"pile"},B(`Passer « ${pro.nom} » : ${pro.min} min gagnées`,()=>{pro.st="passe";maj()},"fort")),
+B("+ Ajouter un exercice après celui-ci",()=>biblio(programme,x=>{C.et.splice(C.k+1,0,{...x,id:id(),st:"avenir",aj:true,rd:null,rf:null});garde();programme()},discipline(C))),l,h("p",{},"Un chrono en cours s'arrête quand on ouvre cette page."),B("Retour à la séance",retour,"fort"))};
+/* ---------- bilan ---------- */
+const NOMS={fait:"Fait comme prévu",modifie:"Fait, mais modifié",change:"Remplacé par autre chose",passe:"Zappé"};
+const reel=e=>e.dr??(e.rd&&e.rf&&e.st!=="passe"?Math.max(1,Math.round((e.rf-e.rd)/6e4)):0);
+const texteBilan=C=>[`# ${C.titre}, apnée ${discipline(C)}, ${new Date(C.t0).toLocaleDateString("fr-FR")}`,C.enc?"Encadrant : "+C.enc:"",`Prévu ${hm(C.t0)} à ${hm(C.fin)}${C.reelFin?`, terminé à ${hm(C.reelFin)}`:""}`,"",...C.et.map(e=>{const s=e.st==="cours"||e.st==="avenir"?"fait":e.st;return`## ${e.nom}${e.aj?" (ajouté)":""}\n${NOMS[s]}${s==="passe"?"":`, ${reel(e)} min`}${e.pmin?` (prévu ${e.pmin} min)`:""}${e.fait?"\n"+e.fait:s==="fait"&&e.lignes.length?"\n"+e.lignes.join("\n"):""}`}),C.note?"\n## Remarques\n"+C.note:""].join("\n");
+const bilan=(C,ancien)=>{const maj=()=>{garde();const y=scrollY;bilan(C,ancien);scrollTo(0,y)};
+page("Bilan de la séance",accueil,h("p",{},"Facultatif. Notez ce qui a vraiment été fait."),h("p",{},h("b",{},C.titre),`, apnée ${discipline(C)}, prévue ${hm(C.t0)} à ${hm(C.fin)}${C.reelFin?`, terminée à ${hm(C.reelFin)}`:""}.`),
+champ("Encadrant",{id:"ben",value:C.enc||"",oninput:x=>{C.enc=x.target.value.trim().slice(0,60);garde()}}),
+C.et.map((e,i)=>h("div",{cls:"carte"},h("h3",{},e.nom+(e.aj?" (ajouté)":"")),h("small",{},e.pmin?`Prévu ${e.pmin} min`:"Non prévu au départ"),
+h("div",{},h("label",{},"Réalisé",h("select",{id:"st"+e.id,onchange:x=>{e.st=x.target.value;if((e.st==="modifie"||e.st==="change")&&!e.fait&&e.st==="modifie")e.fait=e.lignes.filter(l=>l[0]!=="!").join("\n");maj()}},Object.entries(NOMS).map(([v,t])=>h("option",{value:v,selected:v===e.st},t)))),e.st!=="passe"&&champ("Durée réelle (min)",{id:"dr"+e.id,type:"number",min:0,value:reel(e),oninput:x=>{e.dr=Math.max(0,+x.target.value||0);garde()}})),
+(e.st!=="fait"||e.fait)&&champ(e.st==="passe"?"Pourquoi (facultatif)":"Ce qui a été fait",{id:"fa"+e.id,rows:3,value:e.fait||"",oninput:x=>{e.fait=x.target.value;garde()}},"textarea"),
+i>0&&e.aj&&B("Retirer",sur("Sûr ?",()=>{C.et.splice(i,1);maj()})))),
+B("+ Ajouter un exercice fait",()=>biblio(()=>bilan(C,ancien),x=>{C.et.push({...x,id:id(),st:"fait",aj:true,dr:x.min});garde();bilan(C,ancien);scrollTo(0,1e6)},discipline(C))),
+champ("Remarques, ressenti du groupe",{id:"rem",rows:5,value:C.note||"",oninput:x=>{C.note=x.target.value;garde()}},"textarea"),
+h("div",{cls:"pile"},!ancien&&B("Enregistrer le bilan",()=>{delete C.vue;DB.bilans.push(C);DB.cours=null;garde();accueil()},"fort"),B("Copier le bilan",()=>texte(texteBilan(C),()=>bilan(C,ancien))),
+B("En faire une nouvelle séance",()=>{const s={id:id(),titre:C.titre+" (réalisée)",disc:discipline(C),enc:DB.moi||C.enc||"",note:"",debut:hm(C.t0),fin:hm(C.fin),ex:C.et.filter(e=>e.st!=="passe").map(e=>({id:id(),nom:e.nom,cat:e.cat,min:reel(e)||e.min,lignes:e.fait?[...e.fait.split("\n").filter(Boolean),...(e.st==="modifie"?e.lignes.filter(l=>l[0]==="!"):[])]:[...e.lignes],ch:e.st==="fait"?copie(e.ch):null}))};DB.seances.push(s);garde();edite(s)}),
+B(ancien?"Supprimer ce bilan":"Terminer sans bilan",sur("Confirmer",()=>{if(ancien)DB.bilans=DB.bilans.filter(x=>x!==C);else DB.cours=null;garde();accueil()})))) };
+/* ---------- incident ---------- */
+const urgence=()=>{if(tourne&&P[ph]){reste=Math.abs(ref-Date.now())/1000;tourne=false;dessin()}const t0=Date.now(),d=h("b"),u=h("div",{id:"urgence",role:"alertdialog","aria-label":"Incident"},h("h2",{},"Incident"),h("p",{},"Chronos arrêtés. Alerté à "+new Date().toLocaleTimeString("fr-FR")+", depuis ",d,"."),h("ol",{},["Sortir de l'eau, maintenir les voies aériennes.","Alerter l'encadrant et le poste de secours.","Appeler le 15 ou le 112.","Oxygène, et DAE si besoin.","Faire sortir tout le groupe de l'eau et compter."].map(x=>h("li",{},x))),h("p",{},"Suivez le plan de secours de la piscine : il passe avant cette liste."),B("Fermer",()=>u.remove()));document.body.append(u);const f=()=>{if(!u.isConnected)return;d.textContent=aff((Date.now()-t0)/1000);setTimeout(f,300)};f()};
+const go=d=>{if(d&&Array.isArray(d.seances)&&Array.isArray(d.biblio))DB=d;if(!DB||!Array.isArray(DB.seances)||!Array.isArray(DB.biblio))DB=neuf();DB.bilans??=[];DB.sync??={};DB.moi??="";garde();if(DB.cours?.vue==="live")live();else if(DB.cours)bilan(DB.cours,false);else accueil()};
+window.claude?.hot?.ready?window.claude.hot.ready(go):go();
+}
+</script></body></html>
