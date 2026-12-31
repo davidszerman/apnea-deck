@@ -1538,10 +1538,194 @@ def levels():
             server.wait()
 
 
+def local_page(browser, errors, clock=False, **options):
+    """A phone without a server: everything stays in the page."""
+    page = browser.new_context(**{"viewport": {"width": 384, "height": 800}, "locale": "fr-FR", "service_workers": "block", **options}).new_page()
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.route("**/api**", lambda route: route.abort())
+    # Counts the beeps, and records what the phone says
+    page.add_init_script("""window.beeps = 0; window.said = []; const start = OscillatorNode.prototype.start;
+        OscillatorNode.prototype.start = function (...a) { beeps++; return start.apply(this, a) };
+        window.voices = [{ name: "fr", lang: "fr-FR", localService: true }, { name: "en", lang: "en_GB", localService: true }, { name: "net", lang: "fr-FR", localService: false }];
+        Object.defineProperty(window, "speechSynthesis", { value: { getVoices: () => voices, addEventListener() {}, cancel() { said.push("-") }, speak(u) { if (u.text.trim()) said.push(u.voice.name + ": " + u.text) } } });
+        window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t } };""")
+    if clock:
+        page.clock.install()
+    return page
+
+
+def paste(page, source):
+    page.click("text=Coller un texte")
+    page.fill("#imp", source)
+    page.click("button:text-is('Ajouter')")
+
+
+def launch(page, now=True):
+    page.click("text=Lancer cette séance")
+    if page.locator("text=Caler le début sur maintenant").count():
+        page.click("text=Caler le début sur maintenant")
+    page.click("text=Démarrer la séance")
+
+
+def running_timer():
+    url = "http://localhost:8771"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8771"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True)
+            page.goto(url)
+            paste(page, """# Timer | 12:00-13:00, statique
+## Sets | 10
+> 3 x 1:00 récup 0:30
+## Free | 5
+> libre
+## Breaths | 5
+> 3 x 0:20 inspirations 4
+## Swim | 5
+> 2 x 25 m départ 1:00
+## Talk | 5
+## Last | 5
+> pause 5:00""")
+            launch(page)
+            stored = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).cours")
+            seconds = lambda i="#temps": sum(int(x) * k for x, k in zip(page.inner_text(i).split(":"), (60, 1)))
+            near = lambda a, b: abs(a - b) <= 3
+            warning = "Chrono interrompu, remis en pause. Vérifiez où en est le groupe avant de relancer."
+            skip = lambda s: page.clock.run_for(int(s * 1000))
+            def next_step():
+                page.locator(".bas .fort").click()
+                if page.locator(".bas .fort", has_text="sûr").count():
+                    page.locator(".bas .fort").click()
+
+            # A session that has never been interrupted
+            assert page.inner_text("#temps") == "1:00" and not page.locator("#coupe").count()
+            page.click("#go")
+            skip(20)
+            assert near(seconds(), 40)
+            # The timer goes on while the programme is open, and beeps at the change of phase
+            page.click("text=Programme")
+            assert near(seconds("#mtemps"), 40) and "Apnée · 1 sur 3" in page.inner_text("#mphase")
+            before = page.evaluate("beeps")
+            skip(45)
+            assert "Récupération" in page.inner_text("#mphase") and near(seconds("#mtemps"), 25), page.inner_text("#mini")
+            assert page.evaluate("beeps") == before + 4, "Three short beeps, then the change of phase"
+            # Changing the programme does not touch it
+            page.locator(".carte.avenir >> text=Passer").last.click()
+            page.locator(".carte.avenir >> text=+5").first.click()
+            page.click("text=+ Ajouter un exercice après celui-ci")
+            assert near(seconds("#mtemps"), 25), "Still visible while choosing an exercise"
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            assert near(seconds(), 25) and page.inner_text("#go") == "Pause"
+
+            # Reload: paused, at the same place, whatever the time spent closed
+            skip(30)
+            assert "2 sur 3" in page.inner_text("#phase")
+            left = seconds()
+            page.reload()
+            skip(60)
+            assert near(seconds(), left) and page.inner_text("#go") == "Démarrer" and "2 sur 3" in page.inner_text("#phase")
+            assert page.inner_text("#coupe") == warning
+            page.reload()
+            assert page.inner_text("#coupe") == warning, "The warning stays until someone reacts"
+            page.click("#go")
+            assert not page.locator("#coupe").count()
+            skip(5)
+            assert near(seconds(), left - 5)
+            # Paused by hand, then reloaded: same place, nothing to warn about
+            page.click("#go")
+            left = seconds()
+            skip(1)
+            page.reload()
+            assert seconds() == left and not page.locator("#coupe").count()
+
+            # An incident stops it from the programme as well
+            page.click("#go")
+            page.click("text=Programme")
+            page.click("#mini .danger")
+            assert "Chronos arrêtés" in page.inner_text("#urgence")
+            page.click("text=Fermer")
+            left = seconds("#mtemps")
+            skip(5)
+            assert seconds("#mtemps") == left
+            page.click("#go2")
+            assert seconds() == left
+
+            # The end of the sets
+            page.click("#go")
+            skip(300)
+            assert page.inner_text("#phase") == "Séries terminées"
+            page.reload()
+            assert page.inner_text("#phase") == "Séries terminées"
+
+            # Free timer: counts up
+            next_step()
+            page.click("#go")
+            skip(12)
+            page.reload()
+            assert near(seconds(), 12) and page.locator("#coupe").count()
+            page.click("text=Remettre à zéro")
+            assert seconds() == 0 and not page.locator("#coupe").count()
+
+            # Counted breaths: the recovery waits for the instructor
+            next_step()
+            page.click("#go")
+            skip(26)
+            page.reload()
+            assert "Récupération" in page.inner_text("#phase") and near(seconds(), 6)
+            page.click("#go")
+            assert page.inner_text("#go") == "Départ"
+
+            # Another step: its own timer, from the beginning
+            next_step()
+            assert "25 m" in page.inner_text("#phase") and seconds() == 60 and page.inner_text("#go") == "Démarrer"
+            page.click("#go")
+            skip(10)
+            page.reload()
+            assert near(seconds(), 50)
+            # Moving to another step from the programme stops it
+            page.click("#go")
+            page.click("text=Programme")
+            page.locator(".carte", has_text="Talk").locator("text=Y aller").click()
+            page.locator(".carte", has_text="Talk").locator("text=Sûr ?").click()
+            assert page.inner_text("h2") == "Talk" and not page.locator("#chrono").count() and "chrono" not in stored()
+            before = page.evaluate("beeps")
+            skip(120)
+            assert page.evaluate("beeps") == before, "No beep from the previous step"
+            page.click("text=Programme")
+            assert page.locator("#mini .danger").count() and not page.locator("#mtemps").count()
+            page.click("text=Retour à la séance")
+
+            # A session started with the previous version, and a position that makes no sense
+            for odd in (None, {"et": "?"}, {"ph": 99}, {"s": 9999}, {"ch": "{}"}):
+                page.evaluate("""odd => { const db = JSON.parse(localStorage.getItem("bassin-2")), c = db.cours, e = c.et[0];
+                    c.k = 0; e.st = "cours"; e.rf = null; c.chrono = odd && { et: e.id, ch: JSON.stringify(e.ch), ph: 1, s: 5, v: true, ...odd }; if (!odd) delete c.chrono;
+                    localStorage.setItem("bassin-2", JSON.stringify(db)); addEventListener("pagehide", e => e.stopImmediatePropagation(), true) }""", odd)
+                page.evaluate("Storage.prototype.setItem = () => {}")
+                page.reload()
+                assert page.inner_text("#temps") == "1:00" and "1 sur 3" in page.inner_text("#phase") and page.inner_text("#go") == "Démarrer", odd
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.click("text=Enregistrer le bilan")
+            assert "chrono" not in page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).bilans[0]")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer]
+
+
 def main():
     # Separate servers and browsers, so they run at the same time
-    with ProcessPoolExecutor(6) as pool:
-        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider), pool.submit(estimates), pool.submit(levels)]:
+    with ProcessPoolExecutor(len(TESTS)) as pool:
+        for job in [pool.submit(test) for test in TESTS]:
             job.result()
     print("OK")
 
