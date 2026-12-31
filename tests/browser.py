@@ -149,7 +149,7 @@ def accounts():
             _, bob = phone()
             assert any("Shared before" in t for t in home(bob))
 
-            on = {"APNEA_DECK_ACCOUNTS": "1"}
+            on = {"APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
             start(**on)
             code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env={**env, **on},
                                   capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
@@ -238,6 +238,11 @@ def accounts():
             visitor.click("text=Lancer cette séance")
             visitor.click("text=Démarrer la séance")
             visitor.wait_for_selector("#live")
+            bob.evaluate("""async () => {
+                const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
+                for (const id of ["y", "z"])
+                    await fetch("/api/seances/" + id, {method: "DELETE", headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": account}});
+            }""")
 
             home(david)
             david.locator(".ligne", has_text="par bob").filter(has_text="Bob's session").locator("text=Dupliquer").click()
@@ -245,13 +250,31 @@ def accounts():
             assert david.locator("text=Séance privée").count() == 1, "The copy is private"
             david.fill("#ti", "David's version")
             david.wait_for_timeout(2200)
-            assert not any("David's version" in t for t in home(bob))
+            rows = home(bob)
+            assert any("Bob's session" in t for t in rows) and not any("David's version" in t for t in rows)
             home(david)
             david.context.set_offline(True)
             david.reload()
             david.wait_for_timeout(500)
             assert david.locator("text=par bob").count() == 2, "Public sessions stay available offline"
             david.context.set_offline(False)
+
+            # The administrator hides it, and its creator is told
+            home(david)
+            david.click("text=Bob's session")
+            david.click("text=Masquer pour les autres")
+            david.click("button:text-is('Sûr ?')")
+            david.wait_for_selector("text=masquée")
+            _, visitor = phone()
+            home(visitor)
+            assert visitor.locator("text=par bob").count() == 1, "Only the other session is left"
+            home(bob)
+            bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").click()
+            bob.wait_for_selector("text=Masquée par l'administrateur")
+            home(bob)
+            david.click(".ligne >> text=Bob's session")
+            david.click("text=Afficher de nouveau")
+            david.wait_for_selector("#accueil")
 
             # Signing out removes the sessions from the phone
             bob.click("text=Compte : bob")

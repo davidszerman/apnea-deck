@@ -95,7 +95,7 @@ class ServerTest(ServerCase):
 
 
 class AccountsTest(ServerCase):
-    settings = {"APNEA_DECK_ACCOUNTS": "1"}
+    settings = {"APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
 
     def post(self, action, body, cookie=None):
         """Returns the status, the answer and the cookie."""
@@ -170,6 +170,27 @@ class AccountsTest(ServerCase):
         self.restart()
         self.assertEqual(self.request("GET", "/api/public")[0], 404)
 
+    def test_administrator_hides_a_public_session(self):
+        david = self.admin()
+        bob, eve = (self.post("register", {"name": n, "password": PASSWORD})[2] for n in ("bob", "eve"))
+        shared = {"id": "a", "titre": "Bob", "public": True}
+        self.put(bob, shared)
+        order = {"name": "bob", "id": "a", "hidden": True}
+        for cookie, status in ((None, 401), (eve, 403), (bob, 403), (david, 200)):
+            self.assertEqual(self.post("hide", order, cookie)[0], status)
+        self.assertEqual(self.post("hide", {**order, "id": "b"}, david)[0], 404)
+        self.assertEqual(self.post("hide", {**order, "hidden": "no"}, david)[0], 400)
+        self.assertEqual((self.get("", "/api/public"), self.get(eve, "/api/public")), ([], []))
+        self.assertEqual(self.get(david, "/api/public"), [{"by": "bob", "session": shared, "hidden": True}])
+        self.assertEqual((self.get(bob)["seances"], self.get(bob)["hidden"]), ([shared], ["a"]))
+        # Editing, or publishing again, does not undo it
+        self.put(bob, {"id": "a", "titre": "Private"})
+        self.put(bob, {**shared, "titre": "Again"})
+        self.assertEqual(self.get("", "/api/public"), [])
+        self.assertEqual(self.post("hide", {**order, "hidden": False}, david)[0], 200)
+        self.assertEqual(self.get("", "/api/public")[0]["session"]["titre"], "Again")
+        self.assertEqual(self.get(bob)["hidden"], [])
+
     def test_passwords(self):
         david = self.admin()
         phone = self.post("register", {"name": "bob", "password": PASSWORD})[2]
@@ -204,7 +225,7 @@ class AccountsTest(ServerCase):
         self.assertNotEqual(done.returncode, 0, "An ordinary account does not become administrator")
 
     def test_registration_needs_approval(self):
-        self.restart(APNEA_DECK_ACCOUNTS="1", APNEA_DECK_REGISTRATION="approval")
+        self.restart(APNEA_DECK_ACCOUNTS="1")  # The default
         david = self.admin()
         for name in ("bob", "eve"):
             status, _, cookie = self.post("register", {"name": name, "password": PASSWORD})

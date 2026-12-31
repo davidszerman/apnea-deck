@@ -59,7 +59,7 @@ Everything is stored in `data/apnea-deck.db`. Include this folder in your backup
 | `APNEA_DECK_DATA` | `/data` | Database folder |
 | `APNEA_DECK_FRAME_ANCESTORS` | empty | Origins allowed to embed the app, separated by spaces |
 | `APNEA_DECK_ACCOUNTS` | off | `1` turns accounts on |
-| `APNEA_DECK_REGISTRATION` | `open` | Who can create an account: `open`, `approval` or `closed` |
+| `APNEA_DECK_REGISTRATION` | `approval` | Who can create an account: `open`, `approval` or `closed` |
 
 ## Accounts
 
@@ -71,7 +71,7 @@ Accounts are off by default. When they are on, each account has its own sessions
    ```yaml
        environment:
          APNEA_DECK_ACCOUNTS: "1"
-         APNEA_DECK_REGISTRATION: open
+         APNEA_DECK_REGISTRATION: approval
    ```
 
 3. Create the administrator. Nobody can register before this is done:
@@ -84,11 +84,11 @@ Accounts are off by default. When they are on, each account has its own sessions
 
 | `APNEA_DECK_REGISTRATION` | Who can create an account |
 |---|---|
+| `approval` (default) | Anyone, but the administrator must activate the account before it can be used |
 | `open` | Anyone who can reach the address |
-| `approval` | Anyone, but the administrator must activate the account before it can be used |
 | `closed` | Only the administrator, who sends the person a link to choose a password |
 
-- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and saved exercises are never public.
+- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and saved exercises are never public. The administrator can hide someone else's public session, without changing or deleting it.
 - **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. The administrator runs the command of step 3 again for their own account.
 - **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
 - **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.
