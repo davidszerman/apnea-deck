@@ -72,6 +72,32 @@ def main():
                 a.click("text=Télécharger en Word")
             assert download.value.suggested_filename.endswith(".docx")
             assert a.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+
+            # English: chosen from the browser language, and can be switched
+            english = browser.new_context(viewport={"width": 384, "height": 800}, locale="en-US").new_page()
+            english.on("pageerror", lambda e: errors.append(str(e)))
+            english.goto(URL)
+            english.wait_for_timeout(1500)
+            assert english.inner_text("h1") == "Apnea Deck"
+            assert any("Changed offline" in t for t in english.locator(".ligne").all_inner_texts()), "Sessions are shared across languages"
+            english.click("text=New session")
+            english.click("text=Static apnea")
+            english.click("text=Copy the text")
+            assert ", static" in english.input_value("#tx")
+            english.click("text=‹ Back")
+            english.click("text=‹ Back")
+            english.click("text=Paste a text")
+            english.fill("#imp", "# Pasted | 20:00-21:00, dynamic, instructor: Bob\n## Sets | 30\n! Watch\n> 4 starts 3:00 recovery 2:00\n## Hold | 20\n> 2 x 1:00 rest 1:00 buddies signal 0:15")
+            english.click("text=Add")
+            english.wait_for_timeout(2000)
+            pasted = next(s for s in stored()["seances"] if s["titre"] == "Pasted")
+            assert (pasted["disc"], pasted["enc"], pasted["fin"]) == ("dynamique", "Bob", "21:00")
+            assert pasted["ex"][0]["ch"] == {"t": "departs", "n": 4, "dur": 180, "recup": 120}
+            assert pasted["ex"][1]["ch"]["bin"] and pasted["ex"][1]["ch"]["sig"] == 15
+            english.click("text=‹ Back")
+            english.select_option("#langue", "fr")
+            assert english.inner_text("h1") == "Bord de bassin"
+
             assert not errors, errors
             browser.close()
             print("OK")
