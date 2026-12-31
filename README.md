@@ -2,7 +2,7 @@
 
 A poolside companion for freediving instructors: plan a pool session, run it from your phone at the edge of the pool, and keep a record of what was actually done.
 
-> The interface is currently in French. An English version is planned.
+> Available in English and French. The language follows the browser and can be changed on the home page.
 
 ## Features
 
