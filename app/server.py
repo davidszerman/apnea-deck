@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import mailer
+import oidc
 
 STATIC = Path(__file__).resolve().parent / "static"
 DATABASE = Path(os.environ.get("APNEA_DECK_DATA", "/data")) / "apnea-deck.db"
@@ -51,7 +52,8 @@ SESSION_DAYS, RESET_DAYS = 180, 1
 # A forgotten password link sent by e-mail is shorter than the one given by the administrator
 MAILED_RESET = 3600
 COOKIE = "apnea_deck"
-SIGN_IN = {"error": "Sign in", "accounts": True, "registration": REGISTRATION, "mail": mailer.ENABLED}
+SIGN_IN = {"error": "Sign in", "accounts": True, "registration": REGISTRATION, "mail": mailer.ENABLED,
+           "oidc": oidc.NAME if oidc.ENABLED else None}
 # A phone keeps the list of public sessions, so its size is limited. The most recent come first.
 PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
 write_lock = threading.Lock()
@@ -101,7 +103,10 @@ CREATE TABLE IF NOT EXISTS emails(
   account INTEGER PRIMARY KEY, address TEXT, pending TEXT, lang TEXT NOT NULL,
   confirm TEXT, confirm_until INTEGER, reset TEXT, reset_until INTEGER);
 -- Templates provided by the page that the administrator has hidden
-CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);""")
+CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);
+-- Accounts linked to an identity provider: its address and its technical identifier, nothing else
+CREATE TABLE IF NOT EXISTS identities(
+  account INTEGER PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE(issuer, subject));""")
         if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
             # Database from before accounts: SQLite cannot change a UNIQUE rule, so the table is rebuilt
             db.executescript("""
@@ -116,6 +121,9 @@ COMMIT;""")
         if "public" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
             db.execute("ALTER TABLE items ADD COLUMN public INTEGER NOT NULL DEFAULT 0")
             db.execute("ALTER TABLE items ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0")
+        if "disabled" not in [column[1] for column in db.execute("PRAGMA table_info(accounts)")]:
+            # A deactivated account also has active=0, so that earlier versions refuse it too
+            db.execute("ALTER TABLE accounts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
         db.execute("CREATE INDEX IF NOT EXISTS items_public ON items(updated) WHERE public=1")
         if ACCOUNTS:
             claim_shared(db)
@@ -275,6 +283,11 @@ def register(body):
     if REGISTRATION == "closed":
         raise Refused(403, "Only the administrator creates accounts")
     name, address, password = new_name(text(body, "name")), new_address(body), new_password(body)
+    return open_account(name, language(body), password=password, address=address)
+
+
+def open_account(name, lang, password=None, address=None, subject=None):
+    """Create the account of someone who registers, with a password or the identifier given by the provider."""
     now, code = time.monotonic(), secrets.token_urlsafe(24)
     with write_lock, database() as db:
         # Until the administrator exists, nobody can take their name
@@ -285,19 +298,95 @@ def register(body):
             raise Refused(429, "Too many attempts")
         active = REGISTRATION == "open"
         account = add_account(db, name, password, active=active)
+        if subject and not link_identity(db, account, subject):
+            raise Refused(403, "This identity already has an account")
         registrations.append(now)
         if address:
-            set_pending(db, account, address, language(body), code)
+            set_pending(db, account, address, lang, code)
         token = log_in(db, account) if active else None
         administrators = db.execute(
             "SELECT e.address, e.lang FROM emails e JOIN accounts a ON a.n=e.account WHERE a.admin=1 AND e.address IS NOT NULL"
         ).fetchall()
     if address and may_confirm(account, address):
-        mailer.send("ready" if active else "waiting", language(body), address, name, "#mail=" + code)
+        mailer.send("ready" if active else "waiting", lang, address, name, "#mail=" + code)
     if mailer.ENABLED and not active:
-        for administrator, lang in administrators:
-            mailer.send("request", lang, administrator, name)
+        for administrator, admin_lang in administrators:
+            mailer.send("request", admin_lang, administrator, name)
     return token
+
+
+def link_identity(db, account, subject):
+    """Returns whether the identity now belongs to this account. An account has one at most."""
+    owner = db.execute("SELECT account FROM identities WHERE issuer=? AND subject=?", (oidc.PROVIDER, subject)).fetchone()
+    if owner:
+        return owner[0] == account
+    db.execute("INSERT OR REPLACE INTO identities VALUES(?,?,?)", (account, oidc.PROVIDER, subject))
+    return True
+
+
+def unlink_identity(account):
+    with write_lock, database() as db:
+        if not db.execute("SELECT password FROM accounts WHERE n=?", (account["id"],)).fetchone()[0]:
+            raise Refused(409, "This account has no password")
+        db.execute("DELETE FROM identities WHERE account=?", (account["id"],))
+    return {"ok": True}
+
+
+def log_oidc(error):
+    """Enough to correct the settings. Other details could contain what the provider sent."""
+    reason = error if isinstance(error, oidc.Failed) else getattr(error, "reason", "")
+    print("OIDC:", type(error).__name__, reason, file=sys.stderr, flush=True)
+
+
+def oidc_start(account=None):
+    try:
+        return oidc.start(account and account["id"])
+    except Exception as error:
+        log_oidc(error)
+        raise Refused(502, "The provider does not answer") from None
+
+
+def oidc_return(query, browser, account):
+    """The person is back from the provider. Returns what the page must say, and a login token or None."""
+    try:
+        to_link, subject = oidc.finish(query, browser)
+    except Exception as error:
+        log_oidc(error)
+        return "failed", None
+    with write_lock, database() as db:
+        if to_link:
+            # Still signed in to the same account
+            if not account or account["id"] != to_link:
+                return "failed", None
+            return "linked" if link_identity(db, to_link, subject) else "taken", None
+        found = db.execute(
+            "SELECT a.n, a.active, a.disabled FROM accounts a JOIN identities i ON i.account=a.n WHERE i.issuer=? AND i.subject=?",
+            (oidc.PROVIDER, subject),
+        ).fetchone()
+        if found:
+            if not found[1]:
+                return "off" if found[2] else "waiting", None
+            return "", log_in(db, found[0])
+    if REGISTRATION == "closed":
+        return "none", None
+    oidc.keep(oidc.arrivals, browser, subject)
+    return "new", None
+
+
+def oidc_register(body, browser):
+    """Create the account of someone the provider has just confirmed, once they have chosen a nickname."""
+    if REGISTRATION == "closed":
+        raise Refused(403, "Only the administrator creates accounts")
+    name = new_name(text(body, "name"))
+    subject = oidc.take(oidc.arrivals, browser)
+    if not subject:
+        raise Refused(403, "Sign in with the provider again")
+    try:
+        return open_account(name, language(body), subject=subject)
+    except Refused:
+        # The nickname may be taken: they can try another one
+        oidc.keep(oidc.arrivals, browser, subject)
+        raise
 
 
 def login(body):
@@ -307,9 +396,11 @@ def login(body):
     check_password(name, password, account and account[1])
     with write_lock, database() as db:
         # The password may have been changed while it was being checked
-        current = db.execute("SELECT active FROM accounts WHERE n=? AND password=?", account).fetchone()
+        current = db.execute("SELECT active, disabled FROM accounts WHERE n=? AND password=?", account).fetchone()
         if not current:
             raise Refused(403, "Wrong name or password")
+        if current[1]:
+            raise Refused(410, "This account is deactivated")
         if not current[0]:
             raise Refused(423, "The administrator has not activated this account yet")
         return log_in(db, account[0])
@@ -340,7 +431,7 @@ def reset_password(body):
     code = fingerprint(text(body, "code"))
     # Given by the administrator, or sent by e-mail
     query = (
-        "SELECT n FROM accounts WHERE reset=:code AND reset_until>:now UNION "
+        "SELECT n FROM accounts WHERE reset=:code AND reset_until>:now AND active=1 UNION "
         "SELECT a.n FROM accounts a JOIN emails e ON e.account=a.n "
         "WHERE e.reset=:code AND e.reset_until>:now AND a.active=1 AND a.admin=0"
     )
@@ -449,11 +540,21 @@ def manage(action, body):
         if action == "create":
             return {"code": reset_code(db, add_account(db, name))}
         # An administrator is only reset from the server
-        account = db.execute("SELECT n, active FROM accounts WHERE name=? AND admin=0", (name,)).fetchone()
-        if not account or bool(account[1]) != (action == "link"):
+        account = db.execute("SELECT n, active, disabled FROM accounts WHERE name=? AND admin=0", (name,)).fetchone()
+        state = account and ("active" if account[1] else "disabled" if account[2] else "waiting")
+        if state != {"link": "active", "deactivate": "active", "reactivate": "disabled"}.get(action, "waiting"):
             raise Refused(404, "No such account")
         if action == "link":
             return {"code": reset_code(db, account[0])}
+        if action == "deactivate":
+            # Nothing is erased, but every device is signed out and no link works any more
+            db.execute("UPDATE accounts SET active=0, disabled=1, reset=NULL, reset_until=NULL WHERE n=?", (account[0],))
+            db.execute("UPDATE emails SET reset=NULL, reset_until=NULL WHERE account=?", (account[0],))
+            db.execute("DELETE FROM logins WHERE account=?", (account[0],))
+            return {"ok": True}
+        if action == "reactivate":
+            db.execute("UPDATE accounts SET active=1, disabled=0 WHERE n=?", (account[0],))
+            return {"ok": True}
         if action == "activate":
             db.execute("UPDATE accounts SET active=1 WHERE n=?", (account[0],))
             email = db.execute("SELECT address, lang FROM emails WHERE account=?", (account[0],)).fetchone()
@@ -461,6 +562,7 @@ def manage(action, body):
             # Never activated, so it holds no data
             db.execute("DELETE FROM accounts WHERE n=?", (account[0],))
             db.execute("DELETE FROM emails WHERE account=?", (account[0],))
+            db.execute("DELETE FROM identities WHERE account=?", (account[0],))
             return {"ok": True}
     if not mailer.ENABLED:
         return {"ok": True}
@@ -621,7 +723,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, status, body, content_type="application/json; charset=utf-8", cookie=None):
+    def reply(self, status, body, content_type="application/json; charset=utf-8", cookie=None, location=None):
         is_json = not isinstance(body, bytes)
         if is_json:
             body = json.dumps(body, ensure_ascii=False).encode()
@@ -638,6 +740,8 @@ class Handler(BaseHTTPRequestHandler):
             self.send_header(name, value)
         if cookie is not None:
             self.send_header("Set-Cookie", cookie)
+        if location is not None:
+            self.send_header("Location", location)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -647,8 +751,8 @@ class Handler(BaseHTTPRequestHandler):
         print(self.command, path, type(error).__name__, error, file=sys.stderr, flush=True)
         self.reply(500, {"error": "Server error"})
 
-    def token(self):
-        match = re.search(rf"(?:^|;\s*){COOKIE}=([\w-]+)", self.headers.get("Cookie") or "")
+    def token(self, name=COOKIE):
+        match = re.search(rf"(?:^|;\s*){name}=([\w-]+)", self.headers.get("Cookie") or "")
         return match[1] if match else ""
 
     def cookie(self, token):
@@ -657,11 +761,16 @@ class Handler(BaseHTTPRequestHandler):
         age = SESSION_DAYS * DAY if token else 0
         return f"{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}"
 
+    def oidc_cookie(self, browser):
+        # Lax, not Strict: the browser must send it when it comes back from the provider
+        return f"{oidc.COOKIE}={browser}; Path=/; Max-Age={oidc.MINUTES_10}; HttpOnly; SameSite=Lax; Secure"
+
     def account(self):
         """The signed-in account, or None."""
         with database() as db:
             row = db.execute(
-                "SELECT a.n, a.name, a.admin FROM logins l JOIN accounts a ON a.n=l.account WHERE l.token=? AND l.until>?",
+                "SELECT a.n, a.name, a.admin FROM logins l JOIN accounts a ON a.n=l.account "
+                "WHERE l.token=? AND l.until>? AND a.active=1",
                 (fingerprint(self.token()), int(time.time())),
             ).fetchone()
         return row and {"id": row[0], "name": row[1], "admin": bool(row[2])}
@@ -675,7 +784,15 @@ class Handler(BaseHTTPRequestHandler):
         # Without a mail server, an address that is already stored can still be deleted
         email = read_address(account)
         mail = bool(email["enabled"] or email["address"] or email["pending"])
-        self.reply(200, {**read_all(account["id"]), "account": {**account, "mail": mail}})
+        account = {**account, "mail": mail}
+        if oidc.ENABLED:
+            with database() as db:
+                password, linked = db.execute(
+                    "SELECT a.password IS NOT NULL, i.issuer IS ? FROM accounts a LEFT JOIN identities i ON i.account=a.n WHERE a.n=?",
+                    (oidc.PROVIDER, account["id"]),
+                ).fetchone()
+            account["oidc"] = {"name": oidc.NAME, "linked": bool(linked), "password": bool(password)}
+        self.reply(200, {**read_all(account["id"]), "account": account})
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -692,18 +809,23 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/templates" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_templates(account["id"] if account else SHARED))
+            if path == "/oidc/callback" and oidc.ENABLED and self.command == "GET":
+                query = urllib.parse.urlsplit(self.path).query
+                message, token = oidc_return(query, self.token(oidc.COOKIE), self.account())
+                # The page explains what happened. The address of the provider's answer does not stay in the history
+                return self.reply(303, {}, cookie=self.cookie(token) if token else None, location="/" + (message and "#oidc=" + message))
             if path == "/api/accounts" and ACCOUNTS:
                 account = self.account()
                 if not account or not account["admin"]:
                     return self.reply(403, {"error": "Request refused"})
                 with database() as db:
                     rows = db.execute(
-                        "SELECT a.name, a.admin, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL "
-                        "FROM accounts a LEFT JOIN emails e ON e.account=a.n ORDER BY a.active, a.name"
+                        "SELECT a.name, a.admin, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL, a.disabled "
+                        "FROM accounts a LEFT JOIN emails e ON e.account=a.n ORDER BY a.disabled, a.active, a.name"
                     ).fetchall()
                 return self.reply(200, [
-                    {"name": n, "admin": bool(a), "active": bool(v), "email": e, "confirmed": bool(c)}
-                    for n, a, v, e, c in rows
+                    {"name": n, "admin": bool(a), "active": bool(v), "email": e, "confirmed": bool(c), "disabled": bool(d)}
+                    for n, a, v, e, c, d in rows
                 ])
             if path == "/api/email" and ACCOUNTS:
                 account = self.account()
@@ -749,6 +871,14 @@ class Handler(BaseHTTPRequestHandler):
                 if not token:
                     return self.reply(202, {"ok": True, "active": False})
                 return self.reply(200, {"ok": True}, cookie=self.cookie(token))
+            if action == "oidc" and oidc.ENABLED:
+                url, browser = oidc_start()
+                return self.reply(200, {"url": url}, cookie=self.oidc_cookie(browser))
+            if action == "oidcnew" and oidc.ENABLED:
+                token = oidc_register(body, self.token(oidc.COOKIE))
+                if not token:
+                    return self.reply(202, {"ok": True, "active": False})
+                return self.reply(200, {"ok": True}, cookie=self.cookie(token))
             if action == "forgot" and mailer.ENABLED:
                 text(body, "name")
                 # The same answer, at the same time, whether the account exists or not
@@ -773,6 +903,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True}, cookie=self.cookie(self.token()))
             if action == "password":
                 return self.reply(200, {"ok": True}, cookie=self.cookie(change_password(account, body)))
+            if action == "oidclink" and oidc.ENABLED:
+                # Like the e-mail address: a borrowed phone is not enough to add a way in
+                check_current(account, body)
+                url, browser = oidc_start(account)
+                return self.reply(200, {"url": url}, cookie=self.oidc_cookie(browser))
+            if action == "oidcunlink" and oidc.ENABLED:
+                return self.reply(200, unlink_identity(account))
             if action == "email":
                 return self.reply(200, change_address(account, body))
             if action == "resend":
@@ -783,7 +920,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, hide(body))
             if action == "template" and account["admin"]:
                 return self.reply(200, hide_template(body))
-            if action in ("create", "link", "activate", "refuse") and account["admin"]:
+            if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate") and account["admin"]:
                 return self.reply(200, manage(action, body))
             self.reply(403, {"error": "Request refused"})
         except Refused as error:
@@ -847,8 +984,9 @@ if __name__ == "__main__":
         sys.exit("APNEA_DECK_ACCOUNTS must be 1 or 0.")
     if REGISTRATION not in ("open", "approval", "closed"):
         sys.exit("APNEA_DECK_REGISTRATION must be open, approval or closed.")
-    if mailer.check_settings(ACCOUNTS):
-        sys.exit(mailer.check_settings(ACCOUNTS))
+    problem = mailer.check_settings(ACCOUNTS) or oidc.check_settings(ACCOUNTS)
+    if problem:
+        sys.exit(problem)
     if sys.argv[1:]:
         if len(sys.argv) != 3 or sys.argv[1] != "admin":
             sys.exit("Usage: server.py [admin NAME]")
