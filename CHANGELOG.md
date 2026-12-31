@@ -4,6 +4,11 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Changed
+
+- “Breath-holds and recoveries” has one field for each breath-hold and each recovery, in order, with − and + buttons in steps of 5 seconds. Two boxes give the same duration or the same recovery to all of them. Same for “Static, alternating buddies”, with one recovery per set. The stored format does not change. (#17)
+- “Récupération” replaces “repos” in French, and “recovery” replaces “rest” in English. Sessions pasted with the old words are still understood. (#17)
+
 ## 1.5.1
 
 ### Fixed
