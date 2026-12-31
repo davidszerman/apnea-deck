@@ -60,6 +60,7 @@ SIGN_IN = {"error": "Sign in", "accounts": True, "registration": REGISTRATION, "
            "oidc": oidc.NAME if oidc.ENABLED else None}
 # A phone keeps the list of public sessions, so its size is limited. The most recent come first.
 PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
+DELETED_ITEMS, DELETED_BYTES = 100, 2_000_000
 write_lock = threading.Lock()
 hash_lock = threading.Lock()
 attempts_lock = threading.Lock()
@@ -717,6 +718,34 @@ def read_templates(reader):
     return {"items": items, "hidden": hidden, "levels": levels}
 
 
+def read_versions(owner, kind, item_id):
+    """The earlier versions of an item, the most recent first, with the time each was saved."""
+    with database() as db:
+        rows = db.execute(
+            "SELECT r.updated, r.content FROM revisions r JOIN items i ON i.n=r.item WHERE i.owner=? AND i.kind=? AND i.id=? "
+            "AND r.content IS NOT NULL AND r.content IS NOT i.content ORDER BY r.n DESC LIMIT ?",
+            (owner, kind, item_id, REVISIONS),
+        ).fetchall()
+    return [{"saved": saved, "item": json.loads(content)} for saved, content in rows]
+
+
+def read_deleted(owner):
+    """The items deleted last, as they were just before, with the time of their deletion."""
+    result, size = [], 0
+    with database() as db:
+        for kind, deleted, content in db.execute(
+            "SELECT i.kind, i.updated, (SELECT r.content FROM revisions r WHERE r.item=i.n AND r.content IS NOT NULL ORDER BY r.n DESC LIMIT 1) AS last "
+            "FROM items i WHERE i.owner=? AND i.content IS NULL AND last IS NOT NULL "
+            "ORDER BY (SELECT max(r.n) FROM revisions r WHERE r.item=i.n) DESC LIMIT ?",
+            (owner, DELETED_ITEMS),
+        ):
+            size += len(content.encode())
+            if size > DELETED_BYTES:
+                break
+            result.append({"kind": kind, "saved": deleted, "item": json.loads(content)})
+    return result
+
+
 def check_quota(db, owner, content, new):
     items, size = db.execute("SELECT count(*), total(length(content)) FROM items WHERE owner=?", (owner,)).fetchone()
     limited = owner != SHARED and not db.execute("SELECT admin FROM accounts WHERE n=?", (owner,)).fetchone()[0]
@@ -846,6 +875,15 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True})
             if path == "/api":
                 return self.send_all()
+            history = re.fullmatch(r"/api/(?:deleted|versions/([a-z]+)/([a-z0-9-]{1,40}))", path)
+            if history and (path == "/api/deleted" or history[1] in KINDS):
+                account = self.account() if ACCOUNTS else None
+                if ACCOUNTS and not account:
+                    return self.reply(401, SIGN_IN)
+                owner = account["id"] if ACCOUNTS else SHARED
+                items = read_versions(owner, history[1], history[2]) if history[1] else read_deleted(owner)
+                # The phone checks that the answer is about the account whose data it holds
+                return self.reply(200, {"items": items, "account": owner if ACCOUNTS else None})
             if path == "/api/public" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_public(account["id"], account["admin"]) if account else read_public(SHARED, False))

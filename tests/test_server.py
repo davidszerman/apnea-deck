@@ -86,6 +86,33 @@ class ServerTest(ServerCase):
         self.assertEqual(self.request("PUT", "/api/seances/a", b"{")[0], 400)
         self.assertEqual(self.stored()["seances"], [])
 
+    def test_earlier_versions(self):
+        put = lambda kind, item: self.assertEqual(self.request("PUT", f"/api/{kind}/{item['id']}", item)[0], 200)
+        read = lambda path: json.loads(self.request("GET", "/api/" + path)[1])
+        for title in ("one", "two", "three"):
+            put("seances", {"id": "a", "titre": title})
+        titles = lambda: [v["item"]["titre"] for v in read("versions/seances/a")["items"]]
+        self.assertEqual(titles(), ["two", "one"])
+        self.assertIsNone(read("versions/seances/a")["account"])
+        put("seances", {"id": "a", "titre": "one"})
+        self.assertEqual(titles(), ["three", "two"], "The current version is not listed")
+        for kind in ("biblio", "bilans", "modeles", "cycles"):
+            put(kind, {"id": "x"})
+            self.request("DELETE", f"/api/{kind}/x")
+        self.assertEqual(read("deleted")["items"][0]["kind"], "cycles")
+        self.request("DELETE", "/api/seances/a")
+        last = read("deleted")["items"][0]
+        self.assertEqual((last["kind"], last["item"]), ("seances", {"id": "a", "titre": "one"}))
+        self.assertEqual(titles(), ["one", "three", "two", "one"])
+        put("seances", last["item"])
+        self.assertNotIn("seances", [d["kind"] for d in read("deleted")["items"]])
+        for number in range(30):
+            put("seances", {"id": "a", "titre": str(number)})
+        self.assertEqual(len(titles()), 20)
+        self.assertEqual(read("versions/seances/unknown")["items"], [])
+        for path in ("versions/secret/a", "versions/seances", "versions/seances/a/b", "deleted/a"):
+            self.assertEqual(self.request("GET", "/api/" + path)[0], 404, path)
+
     def test_accounts_are_off(self):
         self.assertNotIn("account", self.stored())
         self.assertEqual(self.request("POST", "/api/account/register", {"name": "bob", "password": PASSWORD})[0], 403)
@@ -144,6 +171,20 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.request("PUT", "/api/seances/b", {"id": "b"}, {**HEADER, "Cookie": bob})[0], 409)
         self.assertEqual(self.request("PUT", "/api/seances/b", {"id": "b"})[0], 401)
         self.assertEqual(self.request("GET", "/api")[0], 401)
+
+    def test_earlier_versions_are_separate(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        for title in ("one", "two"):
+            self.put(bob, {"id": "a", "titre": title, "public": True})
+        self.put(bob, {"id": "gone", "titre": "gone"})
+        self.put(bob, {"id": "gone"}, method="DELETE")
+        self.assertEqual(self.get(bob, "/api/versions/seances/a")["items"][0]["item"]["titre"], "one")
+        self.assertEqual(self.get(bob, "/api/deleted")["items"][0]["item"]["titre"], "gone")
+        for path in ("/api/versions/seances/a", "/api/deleted"):
+            self.assertEqual(self.get(bob, path)["account"], self.get(bob)["account"]["id"])
+            self.assertEqual(self.get(david, path)["items"], [], "Not even the administrator")
+            self.assertEqual(self.request("GET", path)[0], 401)
 
     def test_public_sessions(self):
         david = self.admin()

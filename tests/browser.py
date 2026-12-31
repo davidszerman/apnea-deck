@@ -2066,7 +2066,122 @@ def cycles():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice, cycles]
+def earlier_versions():
+    url = "http://localhost:8775"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8775"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR").new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            ready(page, url)
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            home = lambda: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            def confirm(text):
+                page.click(f"button:text-is('{text}')")
+                page.click("text=Sûr ?")
+
+            paste(page, "# First | 12:00-13:00, statique\n## Calm | 5\n! Never alone")
+            page.evaluate("const d = JSON.parse(localStorage.getItem('bassin-2'))")
+            sent(page)
+            page.fill("#ti", "Second")
+            sent(page)
+            # A change that has not been sent yet is sent before looking back
+            page.fill("#ti", "Third")
+            page.click("text=Versions précédentes")
+            until(page, "() => document.querySelectorAll('.pile button').length === 2")
+            assert [t.split("\n")[-1] for t in page.locator(".pile button").all_inner_texts()] == ["Second", "First"]
+            page.locator(".pile button").last.click()
+            assert "Never alone" in page.inner_text(".page") and "La version actuelle est gardée dans la liste." in page.inner_text(".page")
+            confirm("Restaurer cette version")
+            page.wait_for_selector("#ti")
+            assert page.input_value("#ti") == "First" and [s["titre"] for s in db()["seances"]] == ["First"]
+            # And back again
+            page.click("text=Versions précédentes")
+            page.locator(".pile button", has_text="Third").click()
+            confirm("Restaurer cette version")
+            page.wait_for_selector("#ti")
+            assert page.input_value("#ti") == "Third"
+
+            # The other kinds, changed then deleted
+            page.click("text=Enregistrer comme modèle")
+            page.fill("#ti", "Template")
+            home()
+            page.click("text=Nouveau cycle")
+            page.fill("#ct", "Cycle A")
+            sent(page)
+            page.fill("#ct", "Cycle B")
+            page.click("text=Versions précédentes")
+            page.locator(".pile button", has_text="Cycle A").click()
+            confirm("Restaurer cette version")
+            page.wait_for_selector("#ct")
+            assert page.input_value("#ct") == "Cycle A"
+            home()
+            page.click("text=Voir et définir mes exercices")
+            page.click("text=+ Nouvel exercice type")
+            page.fill("#nm", "Mine")
+            page.click("text=Enregistrer")
+            page.click(".pile button:has-text('Mine')")
+            assert page.locator("text=Versions précédentes").count()
+            home()
+            page.locator(".ligne > button", has_text="Third").click()
+            page.click("text=Caler le début") if page.locator("text=Caler le début").count() else None
+            page.click("text=Démarrer la séance")
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.fill("#rem", "Good")
+            page.click("text=Enregistrer le bilan")
+            sent(page)
+            before = {kind: db()[kind] for kind in ("seances", "biblio", "bilans", "modeles", "cycles")}
+            assert all(len(items) == 1 for items in before.values()), before
+            page.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2'));
+                for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            ready(page, url)
+            sent(page)
+            page.click("button:text-is('Supprimés récemment')")
+            until(page, "() => document.querySelectorAll('.carte').length === 5")
+            page.click("text=‹ Retour")
+
+            # Nothing is restored when the server does not answer
+            page.click("button:text-is('Supprimés récemment')")
+            page.wait_for_selector(".carte")
+            page.route("**/api/seances/**", lambda route: route.abort())
+            row = page.locator(".carte", has_text="Séance, ")
+            row.locator("button").click()
+            row.locator("text=Sûr ?").click()
+            until(page, "() => document.body.innerText.includes('Impossible pour le moment')")
+            assert db()["seances"] == []
+            page.unroute("**/api/seances/**")
+            for kind in before:
+                home()
+                page.click("button:text-is('Supprimés récemment')")
+                page.wait_for_selector(".carte")
+                page.locator(".carte button").last.click()
+                page.locator(".carte button").last.click()
+                until(page, "() => !document.querySelector('.carte button')?.textContent.match(/Restaurer|Sûr/)")
+            home()
+            ready(page, url)
+            assert {kind: db()[kind] for kind in before} == before
+
+            # Not without a network, nor during a session
+            page.click("summary")
+            page.locator(".ligne >> text=Modifier").first.click()
+            page.context.set_offline(True)
+            page.click("text=Versions précédentes")
+            until(page, "() => document.body.innerText.includes('Il faut du réseau pour voir les versions précédentes.')")
+            page.context.set_offline(False)
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice, cycles, earlier_versions]
 
 
 def main():
