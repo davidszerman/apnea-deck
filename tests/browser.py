@@ -9,6 +9,7 @@ import tempfile
 import time
 import urllib.request
 from concurrent.futures import ProcessPoolExecutor
+from datetime import date, timedelta
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -135,6 +136,87 @@ def shared():
             assert a.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             a.click("text=Canards")
             assert a.input_value("#di") == "statique", "The session keeps its discipline"
+
+            # Dates: planning, marking as done at the end of a session, and by hand
+            day = lambda n: (date.today() + timedelta(days=n)).isoformat()
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris", service_workers="block")
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api**", lambda route: route.abort())
+            page.clock.set_fixed_time(f"{day(0)}T11:00:00Z")
+            step = {"id": "e", "nom": "Step", "cat": "Autre", "min": 5, "lignes": [], "ch": None}
+            session = lambda name, **more: {"id": name, "titre": name, "note": "", "debut": "12:00", "fin": "13:00", "ex": [step], **more}
+            old = {"seances": [session("undated"), session("other")], "biblio": [], "bilans": [], "modeles": [], "cours": None, "moi": "", "sync": {}}
+            page.goto(URL)
+            show = lambda data: (page.evaluate("d => localStorage.setItem('bassin-2', JSON.stringify(d))", data), page.reload())
+            kept = lambda name: page.evaluate("n => JSON.parse(localStorage.getItem('bassin-2')).seances.find(s => s.titre === n)", name)
+            heads = lambda: page.locator("#accueil h3, #faites summary").all_inner_texts()
+            show(old)
+            assert heads() == [] and page.locator(".ligne").count() == 2, "Without any date, the list stays simple"
+            page.locator(".ligne", has_text="undated").locator("text=Modifier").click()
+            page.fill("#da", day(0))
+            page.dispatch_event("#da", "change")
+            page.click("text=‹ Retour")
+            assert heads() == ["À venir", "Sans date"] and "Aujourd'hui" in page.locator(".ligne").first.inner_text()
+            old["seances"] += [session("later", date=day(9)), session("tomorrow", date=day(1)), session("missed", date=day(-3)),
+                               session("bad", date="<img src=x>", faite=7), session("today", date=day(0))]
+            show(old)
+            assert heads() == ["À venir", "Date passée, à confirmer", "Sans date"]
+            titles = [t.split("\n")[0] for t in page.locator(".ligne").all_inner_texts()]
+            assert titles == ["today", "tomorrow", "later", "missed", "undated", "other", "bad"], titles
+
+            def run(name, end):
+                page.locator(".ligne > button", has_text=name).first.click()
+                notice = page.locator("text=prévue à une autre date").count()
+                page.click("text=Démarrer la séance")
+                page.click("text=Terminer")
+                page.click(f"text={end}")
+                if end == "Terminer sans bilan":
+                    page.click("button:text-is('Confirmer')")
+                page.wait_for_selector("#accueil")
+                return notice
+
+            assert run("today", "Enregistrer le bilan") == 0 and kept("today")["faite"] == day(0)
+            assert run("missed", "Terminer sans bilan") == 1 and kept("missed")["faite"] == day(0)
+            assert run("tomorrow", "Terminer sans bilan") == 1 and "faite" not in kept("tomorrow"), "A trial run does not count"
+            assert heads() == ["À venir", "Sans date", "Faites (2)"]
+            page.click("summary")
+            page.locator("#faites .ligne", has_text="today").locator("text=Modifier").click()
+            page.click("text=Voir le bilan")
+            page.click("text=‹ Retour")
+            assert page.locator("#faites[open]").count() == 1, "The list stays open"
+            page.locator("#faites .ligne", has_text="missed").locator("text=Modifier").click()
+            page.click("text=Remettre à faire")
+            assert "faite" not in kept("missed")
+            page.click("text=Marquer comme faite")
+            assert kept("missed")["faite"] == day(-3), "On its own date"
+            page.fill("#da", day(5))
+            page.dispatch_event("#da", "change")
+            page.wait_for_selector("text=Marquer comme faite")
+            page.click("text=Imprimer, PDF ou Word")
+            assert page.input_value("#xd") == day(5)
+            page.click("text=‹ Retour")
+            page.click("text=Copier le texte")
+            text = page.input_value("#tx")
+            assert text.startswith(f"# missed | {day(5)}, 12:00-13:00"), text
+            page.click("text=‹ Retour")
+            page.click("button:text-is('Dupliquer')")
+            assert page.input_value("#da") == "", "A copy has no date"
+            page.click("text=‹ Retour")
+            page.click("text=Coller un texte")
+            page.fill("#imp", text.replace("missed", "pasted"))
+            page.click("button:text-is('Ajouter')")
+            assert (kept("pasted")["date"], kept("pasted")["debut"], kept("pasted")["note"]) == (day(5), "12:00", "")
+            page.click("text=‹ Retour")
+            page.select_option("#langue", "en")
+            assert heads() == ["Upcoming", "No date", "Done (1)"]
+            assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            if os.environ.get("SHOTS"):
+                page.select_option("#langue", "fr")
+                page.screenshot(path=os.environ["SHOTS"] + "/home.png", full_page=True)
+                page.locator("#faites .ligne >> text=Modifier").first.click()
+                page.screenshot(path=os.environ["SHOTS"] + "/edit.png")
+            context.close()
 
             # Data of version 1.3.0: untouched copies disappear, everything else stays, nothing is deleted
             for lang, untouched, edited in (("fr", "Fartlek", "Canards"), ("en", "Fartlek", "Duck dives")):
