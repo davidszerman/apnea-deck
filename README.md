@@ -58,6 +58,16 @@ To use it on a phone, publish it behind a reverse proxy with HTTPS: browsers onl
 
 Everything is stored in `data/apnea-deck.db`. Include this folder in your backups.
 
+## Settings
+
+Every setting is optional. [`.env.example`](.env.example) lists them all with example values:
+
+1. Download it next to `compose.yaml`, copy it with `cp .env.example .env`, then protect the copy with `chmod 600 .env`.
+2. In `.env`, remove the `# ` in front of the settings you need and set your own values.
+3. In `compose.yaml`, uncomment `env_file: .env`, then run `docker compose up -d`.
+
+Settings under `environment:` in `compose.yaml` still work, and win over the same ones in `.env`. Never publish `.env`: it holds passwords.
+
 | Variable | Default | Purpose |
 |---|---|---|
 | `APNEA_DECK_PORT` | `8000` | Port inside the container |
@@ -73,7 +83,7 @@ Everything is stored in `data/apnea-deck.db`. Include this folder in your backup
 Accounts are off by default. When they are on, each account has its own sessions, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. Whoever manages the server can still read the database.
 
 1. Back up the `data` folder.
-2. Add this to the service in `compose.yaml`, then run `docker compose up -d`:
+2. Set these two in [`.env`](#settings), or add this to the service in `compose.yaml`, then run `docker compose up -d`:
 
    ```yaml
        environment:

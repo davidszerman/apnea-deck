@@ -9,21 +9,8 @@ services:
     mem_limit: 256m
     ports:
       - "127.0.0.1:8000:8000"
-    # Optional accounts, see the README
-    # environment:
-    #   APNEA_DECK_ACCOUNTS: "1"
-    #   APNEA_DECK_REGISTRATION: approval
-    # Optional account e-mails. Keep the password in a .env file next to this one
-    #   APNEA_DECK_URL: https://apnea.example.org
-    #   APNEA_DECK_SMTP_HOST: smtp.example.org
-    #   APNEA_DECK_SMTP_USER: user
-    #   APNEA_DECK_SMTP_PASSWORD: ${SMTP_PASSWORD}
-    #   APNEA_DECK_SMTP_FROM: apnea@example.org
-    # Optional sign-in with an identity provider, also needs APNEA_DECK_URL
-    #   APNEA_DECK_OIDC_ISSUER: https://auth.example.org/application/o/apnea-deck/
-    #   APNEA_DECK_OIDC_CLIENT_ID: client-id
-    #   APNEA_DECK_OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET}
-    #   APNEA_DECK_OIDC_NAME: Authentik
+    # Optional settings (accounts, e-mails, OIDC): copy .env.example to .env, then uncomment this line
+    # env_file: .env
     volumes:
       # Create this folder first and give it to user 1000 (see README)
       - ./data:/data
