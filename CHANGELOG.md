@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Fixed
+
+- The word “false” no longer appears next to “Start the session” when the start time is less than two hours away.
+
 ## 1.5.0
 
 ### Added
