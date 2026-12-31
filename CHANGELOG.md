@@ -13,6 +13,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Changed
 
 - The privacy texts on the home page and in the help depend on whether accounts are used. (#3)
+- When accounts are on, the app tells people without one that their sessions stay on the phone, and that an account saves them online. (#3)
 
 ### Before updating
 
