@@ -692,7 +692,7 @@ const nouveauCycle=()=>{const c={id:id(),titre:_("Nouveau cycle"),but:"",seances
 // origine: the cycle to come back to after opening one of its sessions
 let origine=null;
 const retourSeance=()=>origine&&DB.cycles.includes(origine)?cycle(origine):accueil();
-const carteCycle=c=>{const a=avance(c);return B([c.titre,h("small",{},[a.txt,a.fini?_("Cycle terminé"):a.suite&&_("Prochaine : {0}",a.suite.titre)].filter(Boolean).join(", "))],()=>cycle(c))};
+const carteCycle=c=>{const a=avance(c);return B([c.titre,h("small",{},[a.txt,a.fini?_("Cycle terminé"):a.suite&&_("Prochaine : {0}",a.suite.titre)].filter(Boolean).join(". "))],()=>cycle(c))};
 const cycle=c=>{origine=c;const maj=()=>{garde();const y=scrollY;cycle(c);scrollTo(0,y)},a=avance(c),ouvre=f=>()=>{origine=c;f()};
 // Moves a session among the visible ones: hidden entries keep their place
 const deplace=(i,d)=>{const p=c.seances.findIndex(x=>x.s===a.l[i].id),q=c.seances.findIndex(x=>x.s===a.l[i+d].id);[c.seances[p],c.seances[q]]=[c.seances[q],c.seances[p]];maj()};
