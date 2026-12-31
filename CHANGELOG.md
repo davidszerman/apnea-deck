@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.6.0
+
 ### Added
 
 - Optional account e-mails through an existing SMTP server, off by default: account created, account activated, forgotten password, and a notice to the administrator when an account is waiting. A test button is in “Manage accounts”. (#13)
@@ -14,13 +16,16 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - The privacy texts in the help mention the e-mail address. (#13)
 
-### Fixed
-
-- The word “false” no longer appears next to “Start the session” when the start time is less than two hours away.
-
 ### Before updating
 
 - Back up the `data` folder: a table is added to the database at the first start.
+
+## 1.5.1
+
+### Fixed
+
+- Changes made before the home page has finished loading are now sent without going back to it. What is being edited is never replaced. (#12)
+- The word “false” no longer appears next to “Start the session” when the start time is less than two hours away.
 
 ## 1.5.0
 

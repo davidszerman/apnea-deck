@@ -347,8 +347,12 @@ let fournis=null;
 const intact=(g,x)=>{if(!/^(type|modele)-\d+$/.test(x.id)||x.public||x.commun||x.date||x.faite)return false;fournis??={biblio:[BIB_FR(),BIB_EN()].map(l=>l.map((e,i)=>({...e,id:"type-"+(i+1)}))),seances:[SEA(false),SEA(true)]};
 try{return fournis[g].some(l=>l.some(y=>y.id===x.id&&signe(g,y)===signe(g,x)))}catch{return false}};
 const miens=g=>DB[g].filter(x=>g==="modeles"||!intact(g,x));
+/* La réponse du serveur est arrivée alors qu'une autre page est ouverte : on envoie les changements, sans remplacer ce qui est affiché.
+ Le reste attend l'accueil, comme tout ce qui demande un choix : autre compte, ou élément jamais échangé que le serveur connaît déjà. */
+const envoieSeul=d=>{if((DB.compte?.id??null)!==(d.account?.id??null))return;const connus=new Set(d.supprimes);for(const g of G)for(const x of d[g]||[])connus.add(g+"/"+x.id);
+if(attente().some(([k])=>!DB.sync[k]&&connus.has(k)))return;acces=d.account?"oui":"non";recu=1;envoie()};
 const recoit=async()=>{if(!API)return;const base=DB;try{const r=await fetch(API,{cache:"no-store"});if(r.status===401){const d=await r.json();if(!d.accounts)throw 0;if(DB===base){dehors(d);recoitPub();recoitCom()}return}if(!r.ok||!/json/.test(r.headers.get("Content-Type")))throw 0;const d=await r.json();
-if(!$("accueil")||DB!==base)return;const suppr=new Set(d.supprimes),c=d.account,avant=acces;let change=false;
+if(DB!==base)return;if(!$("accueil")){envoieSeul(d);return}const suppr=new Set(d.supprimes),c=d.account,avant=acces;let change=false;
 if(DB.compte&&DB.compte.id!==c?.id){if(!c){acces="non";recu=0;etat="";if(avant!=="non")accueil(true);else dit("");return}if(DB.cours||attente().length){dehors({});return}vide()}
 if(c&&!DB.compte){associe(d);change=true}
 if(c){DB.compte=c;DB.masquees=d.hidden||[]}acces=c?"oui":"non";if(avant!==acces)change=true;
