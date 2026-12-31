@@ -2,6 +2,7 @@
 import json
 import os
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -13,19 +14,26 @@ from pathlib import Path
 
 SERVER = Path(__file__).resolve().parent.parent / "app" / "server.py"
 HEADER = {"X-Apnea-Deck": "1"}
+PASSWORD = "a long password"
 
 
-class ServerTest(unittest.TestCase):
+class ServerCase(unittest.TestCase):
+    settings = {}
+
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
         self.addCleanup(self.folder.cleanup)
+        self.start(**self.settings)
+
+    def start(self, **settings):
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}"
         self.open = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
-        env = {**os.environ, "APNEA_DECK_DATA": self.folder.name, "APNEA_DECK_PORT": str(port)}
+        self.env = env = {**os.environ, "APNEA_DECK_DATA": self.folder.name, "APNEA_DECK_PORT": str(port), **settings}
         process = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env, stdout=subprocess.DEVNULL)
+        self.process = process
         self.addCleanup(process.wait)
         self.addCleanup(process.kill)
         for _ in range(50):
@@ -48,6 +56,13 @@ class ServerTest(unittest.TestCase):
     def stored(self):
         return json.loads(self.request("GET", "/api")[1])
 
+    def restart(self, **settings):
+        self.process.kill()
+        self.process.wait()
+        self.start(**settings)
+
+
+class ServerTest(ServerCase):
     def test_files(self):
         for path in ("/", "/sw.js", "/manifest.webmanifest", "/icon.svg"):
             self.assertEqual(self.request("GET", path)[0], 200, path)
@@ -70,6 +85,147 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(self.request("PUT", "/api/seances/a", [1])[0], 400)
         self.assertEqual(self.request("PUT", "/api/seances/a", b"{")[0], 400)
         self.assertEqual(self.stored()["seances"], [])
+
+    def test_accounts_are_off(self):
+        self.assertNotIn("account", self.stored())
+        self.assertEqual(self.request("POST", "/api/account/register", {"name": "bob", "password": PASSWORD})[0], 403)
+        self.assertEqual(self.request("GET", "/api/accounts")[0], 404)
+        stale = {**HEADER, "X-Apnea-Deck-Account": "1"}
+        self.assertEqual(self.request("PUT", "/api/seances/a", {"id": "a"}, stale)[0], 409)
+
+
+class AccountsTest(ServerCase):
+    settings = {"APNEA_DECK_ACCOUNTS": "1"}
+
+    def post(self, action, body, cookie=None):
+        """Returns the status, the answer and the cookie."""
+        headers = {**HEADER, **({"Cookie": cookie} if cookie else {})}
+        request = urllib.request.Request(
+            f"{self.url}/api/account/{action}", json.dumps(body).encode(), headers, method="POST")
+        try:
+            with self.open(request) as r:
+                return r.status, json.load(r), (r.headers["Set-Cookie"] or "").split(";")[0]
+        except urllib.error.HTTPError as error:
+            with error:
+                return error.code, json.load(error), None
+
+    def admin_code(self, name="david"):
+        done = subprocess.run([sys.executable, "-B", str(SERVER), "admin", name], env=self.env, capture_output=True, text=True)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.split("#code=")[1].strip()
+
+    def admin(self):
+        return self.post("reset", {"code": self.admin_code(), "password": PASSWORD})[2]
+
+    def get(self, cookie, path="/api"):
+        status, body = self.request("GET", path, headers={"Cookie": cookie})
+        return json.loads(body) if status == 200 else status
+
+    def put(self, cookie, item, owner=None, method="PUT"):
+        owner = owner or self.get(cookie)["account"]["id"]
+        headers = {**HEADER, "Cookie": cookie, "X-Apnea-Deck-Account": str(owner)}
+        return self.request(method, "/api/seances/" + item["id"], item, headers)[0]
+
+    def test_accounts_are_separate(self):
+        self.assertEqual(self.post("register", {"name": "bob", "password": PASSWORD})[0], 503)
+        david = self.admin()
+        status, _, bob = self.post("register", {"name": " Bob ", "password": PASSWORD})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.post("register", {"name": "bob", "password": PASSWORD})[0], 409)
+        for body in ({"name": "a b", "password": PASSWORD}, {"name": "carol", "password": "short"}, {"name": "carol"}, []):
+            self.assertEqual(self.post("register", body)[0], 400, body)
+        self.assertEqual(self.put(david, {"id": "a", "titre": "David"}), 200)
+        self.assertEqual(self.put(bob, {"id": "a", "titre": "Bob"}), 200)
+        self.assertEqual(self.put(bob, {"id": "a"}, method="DELETE"), 200)
+        self.assertEqual(self.get(david)["seances"], [{"id": "a", "titre": "David"}])
+        self.assertEqual(self.get(bob)["seances"], [])
+        # Data of another account, or of nobody, is refused
+        self.assertEqual(self.put(bob, {"id": "b"}, owner=self.get(david)["account"]["id"]), 409)
+        self.assertEqual(self.request("PUT", "/api/seances/b", {"id": "b"}, {**HEADER, "Cookie": bob})[0], 409)
+        self.assertEqual(self.request("PUT", "/api/seances/b", {"id": "b"})[0], 401)
+        self.assertEqual(self.request("GET", "/api")[0], 401)
+
+    def test_passwords(self):
+        david = self.admin()
+        phone = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        self.assertEqual(self.post("password", {"current": "wrong", "password": "another password"}, phone)[0], 403)
+        status, _, fresh = self.post("password", {"current": PASSWORD, "password": "another password"}, phone)
+        self.assertEqual((status, self.get(phone)), (200, 401), "Other devices are signed out")
+        self.assertEqual(self.get(fresh)["account"]["name"], "bob")
+        code = self.post("link", {"name": "bob"}, david)[1]["code"]
+        self.assertEqual(self.post("reset", {"code": code, "password": PASSWORD})[0], 200)
+        self.assertEqual(self.post("reset", {"code": code, "password": PASSWORD})[0], 403, "A link works once")
+        status, _, bob = self.post("login", {"name": "BOB", "password": PASSWORD})
+        self.assertEqual(status, 200)
+        self.assertEqual(self.post("logout", {}, bob)[0], 200)
+        self.assertEqual(self.get(bob), 401)
+        statuses = [self.post("login", {"name": "bob", "password": "wrong"})[0] for _ in range(6)]
+        self.assertEqual(statuses, [403] * 5 + [429])
+        stored = b"".join(f.read_bytes() for f in Path(self.folder.name).iterdir())
+        self.assertNotIn(PASSWORD.encode(), stored)
+        self.assertNotIn(code.encode(), stored)
+
+    def test_only_the_administrator_manages(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        for action in ("create", "link", "activate", "refuse"):
+            self.assertEqual(self.post(action, {"name": "bob"}, bob)[0], 403, action)
+            self.assertEqual(self.post(action, {"name": "bob"})[0], 401, action)
+        self.assertEqual(self.get(bob, "/api/accounts"), 403)
+        self.assertEqual(len(self.get(david, "/api/accounts")), 2)
+        self.assertEqual(self.post("refuse", {"name": "bob"}, david)[0], 404, "An active account is never deleted")
+        self.assertEqual(self.post("link", {"name": "david"}, david)[0], 404)
+        done = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "bob"], env=self.env, capture_output=True)
+        self.assertNotEqual(done.returncode, 0, "An ordinary account does not become administrator")
+
+    def test_registration_needs_approval(self):
+        self.restart(APNEA_DECK_ACCOUNTS="1", APNEA_DECK_REGISTRATION="approval")
+        david = self.admin()
+        for name in ("bob", "eve"):
+            status, _, cookie = self.post("register", {"name": name, "password": PASSWORD})
+            self.assertEqual((status, cookie), (202, ""))
+        self.assertEqual(self.post("login", {"name": "bob", "password": PASSWORD})[0], 423)
+        self.assertEqual(self.post("activate", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(self.post("refuse", {"name": "eve"}, david)[0], 200)
+        self.assertEqual(self.post("login", {"name": "bob", "password": PASSWORD})[0], 200)
+        self.assertEqual(self.post("login", {"name": "eve", "password": PASSWORD})[0], 403)
+
+    def test_registration_closed(self):
+        self.restart(APNEA_DECK_ACCOUNTS="1", APNEA_DECK_REGISTRATION="closed")
+        david = self.admin()
+        self.assertEqual(self.post("register", {"name": "bob", "password": PASSWORD})[0], 403)
+        code = self.post("create", {"name": "bob"}, david)[1]["code"]
+        bob = self.post("reset", {"code": code, "password": PASSWORD})[2]
+        self.assertEqual(self.get(bob)["account"]["name"], "bob")
+
+    def test_database_from_before_accounts(self):
+        self.process.kill()
+        self.process.wait()
+        path = Path(self.folder.name) / "apnea-deck.db"
+        for file in Path(self.folder.name).iterdir():
+            file.unlink()
+        db = sqlite3.connect(path)
+        db.executescript("""
+CREATE TABLE items(n INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL,
+  content TEXT, updated TEXT NOT NULL, UNIQUE(kind, id));
+CREATE TABLE revisions(n INTEGER PRIMARY KEY, item INTEGER NOT NULL, content TEXT, updated TEXT NOT NULL);
+INSERT INTO items VALUES(7, 'seances', 'a', '{"id":"a","titre":"Old"}', '2026');
+INSERT INTO revisions VALUES(1, 7, '{"id":"a","titre":"Older"}', '2025');""")
+        db.close()
+        old = {"id": "a", "titre": "Old"}
+        self.start()
+        self.assertEqual(self.stored()["seances"], [old])
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        david = self.admin()
+        self.assertEqual(self.get(david)["seances"], [old], "The administrator receives what was shared")
+        self.restart()
+        self.assertEqual(self.stored()["seances"], [], "Private sessions stay hidden without accounts")
+        self.assertEqual(self.request("PUT", "/api/seances/a", {"id": "a", "titre": "Shared"})[0], 200)
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        self.assertEqual({s["titre"] for s in self.get(david)["seances"]}, {"Old", "Shared"}, "Nothing is lost")
+        db = sqlite3.connect(path)
+        self.assertEqual(db.execute("SELECT item FROM revisions").fetchall(), [(7,)])
+        db.close()
 
 
 if __name__ == "__main__":

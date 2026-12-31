@@ -13,6 +13,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Optional debrief**: note what was done, skipped, changed or replaced.
 - **Print and export**: PDF or Word, to bring a paper copy to the pool.
 - **Duplicate** an existing session to prepare the next one.
+- **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 
 ## Safety
@@ -29,7 +30,7 @@ Apnea Deck is an organisation tool. It does not monitor divers and does not repl
 - A small server written in Python using only the standard library, with a SQLite database.
 - Self-hosted with Docker. No third-party service, no tracking.
 
-**There is no login.** Anyone who can reach the address can read and edit the sessions. If that is not what you want, put the app behind an authenticating reverse proxy.
+**There is no login by default.** Anyone who can reach the address can read and edit the sessions. If that is not what you want, turn on [accounts](#accounts) or put the app behind an authenticating reverse proxy.
 
 When the same session is edited on two devices, the last version sent wins. The server keeps the 20 previous versions.
 
@@ -56,6 +57,40 @@ Everything is stored in `data/apnea-deck.db`. Include this folder in your backup
 | `APNEA_DECK_PORT` | `8000` | Port inside the container |
 | `APNEA_DECK_DATA` | `/data` | Database folder |
 | `APNEA_DECK_FRAME_ANCESTORS` | empty | Origins allowed to embed the app, separated by spaces |
+| `APNEA_DECK_ACCOUNTS` | off | `1` turns accounts on |
+| `APNEA_DECK_REGISTRATION` | `open` | Who can create an account: `open`, `approval` or `closed` |
+
+## Accounts
+
+Accounts are off by default. When they are on, each account has its own sessions, debriefs and saved exercises. An account is a username and a password: no e-mail address is asked for. Whoever manages the server can still read the database.
+
+1. Back up the `data` folder.
+2. Add this to the service in `compose.yaml`, then run `docker compose up -d`:
+
+   ```yaml
+       environment:
+         APNEA_DECK_ACCOUNTS: "1"
+         APNEA_DECK_REGISTRATION: open
+   ```
+
+3. Create the administrator. Nobody can register before this is done:
+
+   ```sh
+   docker exec apnea-deck python /app/server.py admin your-name
+   ```
+
+4. The command prints an ending such as `/#code=…`. Add it to the address of the app, open it, and choose your password. Everything already stored now belongs to this account.
+
+| `APNEA_DECK_REGISTRATION` | Who can create an account |
+|---|---|
+| `open` | Anyone who can reach the address |
+| `approval` | Anyone, but the administrator must activate the account before it can be used |
+| `closed` | Only the administrator, who sends the person a link to choose a password |
+
+- **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. The administrator runs the command of step 3 again for their own account.
+- **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
+- **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.
+- **Going back to a version without accounts** would show everyone's sessions to everyone. Restore the backup instead.
 
 ## Development
 

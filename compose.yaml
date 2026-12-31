@@ -9,6 +9,10 @@ services:
     mem_limit: 256m
     ports:
       - "127.0.0.1:8000:8000"
+    # Optional accounts, see the README
+    # environment:
+    #   APNEA_DECK_ACCOUNTS: "1"
+    #   APNEA_DECK_REGISTRATION: open
     volumes:
       # Create this folder first and give it to user 1000 (see README)
       - ./data:/data

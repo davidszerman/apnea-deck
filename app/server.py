@@ -1,10 +1,14 @@
 """Apnea Deck server: serves the page and stores sessions. Standard library and SQLite only."""
+import hashlib
+import hmac
 import json
 import os
 import re
+import secrets
 import sqlite3
 import sys
 import threading
+import time
 import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -28,7 +32,31 @@ CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     f"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors {FRAME_ANCESTORS}"
 )
+# Accounts are optional. Without them, everything belongs to SHARED and anyone can read and edit it.
+ACCOUNTS = os.environ.get("APNEA_DECK_ACCOUNTS", "").strip().lower() in ("1", "true", "yes", "on")
+SHARED = 0
+# Who can create an account: "open" anyone, "approval" anyone but the administrator activates it,
+# "closed" only the administrator
+REGISTRATION = os.environ.get("APNEA_DECK_REGISTRATION", "").strip().lower() or "open"
+# Anyone can register, so an ordinary account cannot fill the disk
+MAX_ACCOUNTS, ACCOUNT_ITEMS, ACCOUNT_BYTES = 200, 500, 20_000_000
+REGISTRATIONS_PER_HOUR = 20
+FAILURES, FAILURE_WINDOW = 5, 300
+DAY = 86400
+SESSION_DAYS, RESET_DAYS = 180, 1
+COOKIE = "apnea_deck"
 write_lock = threading.Lock()
+hash_lock = threading.Lock()
+attempts_lock = threading.Lock()
+failures, registrations = {}, []
+
+
+class Refused(Exception):
+    """An account request that is answered with this HTTP status."""
+
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
 
 
 @contextmanager
@@ -48,18 +76,252 @@ def prepare_database():
         db.executescript("""
 CREATE TABLE IF NOT EXISTS items(
   n INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL,
-  content TEXT, updated TEXT NOT NULL, UNIQUE(kind, id));
+  content TEXT, updated TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0, UNIQUE(owner, kind, id));
 -- Previous versions, to recover from a mistake or a deletion
 CREATE TABLE IF NOT EXISTS revisions(
   n INTEGER PRIMARY KEY, item INTEGER NOT NULL, content TEXT, updated TEXT NOT NULL);
-CREATE INDEX IF NOT EXISTS revisions_item ON revisions(item);""")
+CREATE INDEX IF NOT EXISTS revisions_item ON revisions(item);
+CREATE TABLE IF NOT EXISTS accounts(
+  n INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL UNIQUE, password TEXT, admin INTEGER NOT NULL DEFAULT 0,
+  active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL, reset TEXT, reset_until INTEGER);
+-- Only a fingerprint of each token is stored
+CREATE TABLE IF NOT EXISTS logins(token TEXT PRIMARY KEY, account INTEGER NOT NULL, until INTEGER NOT NULL);""")
+        if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
+            # Database from before accounts: SQLite cannot change a UNIQUE rule, so the table is rebuilt
+            db.executescript("""
+BEGIN IMMEDIATE;
+CREATE TABLE items_new(
+  n INTEGER PRIMARY KEY, kind TEXT NOT NULL, id TEXT NOT NULL,
+  content TEXT, updated TEXT NOT NULL, owner INTEGER NOT NULL DEFAULT 0, UNIQUE(owner, kind, id));
+INSERT INTO items_new(n, kind, id, content, updated) SELECT n, kind, id, content, updated FROM items;
+DROP TABLE items;
+ALTER TABLE items_new RENAME TO items;
+COMMIT;""")
+        if ACCOUNTS:
+            claim_shared(db)
 
 
-def read_all():
+def claim_shared(db):
+    """Give what was stored without an account to the first administrator."""
+    admin = db.execute("SELECT min(n) FROM accounts WHERE admin=1").fetchone()[0]
+    if admin is None:
+        return
+    for n, kind, item_id, content in db.execute(
+        "SELECT n, kind, id, content FROM items WHERE owner=?", (SHARED,)
+    ).fetchall():
+        existing = db.execute(
+            "SELECT content FROM items WHERE owner=? AND kind=? AND id=?", (admin, kind, item_id)
+        ).fetchone()
+        if existing:
+            if content is None or existing[0] == content:
+                continue
+            # Both versions are kept
+            item_id = secrets.token_hex(6)
+            content = json.dumps({**json.loads(content), "id": item_id}, ensure_ascii=False, separators=(",", ":"))
+        db.execute("UPDATE items SET owner=?, id=?, content=? WHERE n=?", (admin, item_id, content, n))
+
+
+def fingerprint(token):
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def hash_password(password, salt=None):
+    salt = salt or secrets.token_bytes(16)
+    # One at a time: each needs 16 MB and the container has little memory
+    if not hash_lock.acquire(timeout=10):
+        raise Refused(429, "Too many attempts")
+    try:
+        key = hashlib.scrypt(password.encode(), salt=salt, n=2**14, r=8, p=5)
+    finally:
+        hash_lock.release()
+    return f"{salt.hex()}:{key.hex()}"
+
+
+def password_matches(password, stored):
+    # An unknown name takes as long as a wrong password
+    salt = bytes.fromhex(stored.split(":")[0]) if stored else bytes(16)
+    return hmac.compare_digest(hash_password(password, salt), stored or "")
+
+
+def check_password(name, password, stored):
+    """Refuse a wrong password, and slow down whoever tries many of them."""
+    now = time.monotonic()
+    with attempts_lock:
+        for key in [k for k, times in failures.items() if times[-1] < now - FAILURE_WINDOW]:
+            del failures[key]
+        recent = [t for t in failures.get(name, []) if t > now - FAILURE_WINDOW]
+        if len(recent) >= FAILURES:
+            raise Refused(429, "Too many attempts")
+        # Counted before the check, so that parallel requests are counted too
+        failures[name] = [*recent, now]
+    if not password_matches(password, stored):
+        raise Refused(403, "Wrong name or password")
+    with attempts_lock:
+        failures.pop(name, None)
+
+
+def text(body, field, longest=200):
+    value = body.get(field)
+    if not isinstance(value, str) or not 0 < len(value) <= longest:
+        raise ValueError
+    return value
+
+
+def new_name(name):
+    name = name.strip().lower()
+    if not re.fullmatch(r"[a-z0-9._-]{3,30}", name):
+        raise ValueError
+    return name
+
+
+def new_password(body):
+    password = text(body, "password")
+    if len(password) < 10:
+        raise ValueError
+    return hash_password(password)
+
+
+def log_in(db, account):
+    now = int(time.time())
+    token = secrets.token_urlsafe(32)
+    db.execute("DELETE FROM logins WHERE until<?", (now,))
+    db.execute("INSERT INTO logins VALUES(?,?,?)", (fingerprint(token), account, now + SESSION_DAYS * DAY))
+    return token
+
+
+def reset_code(db, account):
+    """A code that lets its holder choose a new password, once."""
+    code = secrets.token_urlsafe(24)
+    db.execute(
+        "UPDATE accounts SET reset=?, reset_until=? WHERE n=?",
+        (fingerprint(code), int(time.time()) + RESET_DAYS * DAY, account),
+    )
+    return code
+
+
+def add_account(db, name, password=None, admin=False, active=True):
+    if db.execute("SELECT 1 FROM accounts WHERE name=?", (name,)).fetchone():
+        raise Refused(409, "This name is taken")
+    if db.execute("SELECT count(*) FROM accounts").fetchone()[0] >= MAX_ACCOUNTS and not admin:
+        raise Refused(507, "Too many accounts")
+    created = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    return db.execute(
+        "INSERT INTO accounts(name, password, admin, active, created) VALUES(?,?,?,?,?)",
+        (name, password, admin, active, created),
+    ).lastrowid
+
+
+def register(body):
+    """Create an account. Returns its login token, or None if the administrator must activate it first."""
+    if REGISTRATION == "closed":
+        raise Refused(403, "Only the administrator creates accounts")
+    name, password = new_name(text(body, "name")), new_password(body)
+    now = time.monotonic()
+    with write_lock, database() as db:
+        # Until the administrator exists, nobody can take their name
+        if not db.execute("SELECT 1 FROM accounts WHERE admin=1").fetchone():
+            raise Refused(503, "The administrator account does not exist yet")
+        registrations[:] = [t for t in registrations if t > now - 3600]
+        if len(registrations) >= REGISTRATIONS_PER_HOUR:
+            raise Refused(429, "Too many attempts")
+        active = REGISTRATION == "open"
+        account = add_account(db, name, password, active=active)
+        registrations.append(now)
+        return log_in(db, account) if active else None
+
+
+def login(body):
+    name, password = text(body, "name").strip().lower(), text(body, "password")
+    with database() as db:
+        account = db.execute("SELECT n, password FROM accounts WHERE name=?", (name,)).fetchone()
+    check_password(name, password, account and account[1])
+    with write_lock, database() as db:
+        # The password may have been changed while it was being checked
+        current = db.execute("SELECT active FROM accounts WHERE n=? AND password=?", account).fetchone()
+        if not current:
+            raise Refused(403, "Wrong name or password")
+        if not current[0]:
+            raise Refused(423, "The administrator has not activated this account yet")
+        return log_in(db, account[0])
+
+
+def set_password(db, account, password):
+    """Other devices are signed out."""
+    db.execute("UPDATE accounts SET password=?, reset=NULL, reset_until=NULL WHERE n=?", (password, account))
+    db.execute("DELETE FROM logins WHERE account=?", (account,))
+    return log_in(db, account)
+
+
+def change_password(account, body):
+    with database() as db:
+        stored = db.execute("SELECT password FROM accounts WHERE n=?", (account["id"],)).fetchone()[0]
+    check_password(account["name"], text(body, "current"), stored)
+    password = new_password(body)
+    with write_lock, database() as db:
+        return set_password(db, account["id"], password)
+
+
+def reset_password(body):
+    code = fingerprint(text(body, "code"))
+    query = "SELECT n FROM accounts WHERE reset=? AND reset_until>?"
+    with database() as db:
+        if not db.execute(query, (code, int(time.time()))).fetchone():
+            raise Refused(403, "This link is no longer valid")
+    password = new_password(body)
+    with write_lock, database() as db:
+        account = db.execute(query, (code, int(time.time()))).fetchone()
+        if not account:
+            raise Refused(403, "This link is no longer valid")
+        return set_password(db, account[0], password)
+
+
+def manage(action, body):
+    """What the administrator can do with the other accounts."""
+    name = new_name(text(body, "name"))
+    with write_lock, database() as db:
+        if action == "create":
+            return {"code": reset_code(db, add_account(db, name))}
+        # An administrator is only reset from the server
+        account = db.execute("SELECT n, active FROM accounts WHERE name=? AND admin=0", (name,)).fetchone()
+        if not account or bool(account[1]) != (action == "link"):
+            raise Refused(404, "No such account")
+        if action == "link":
+            return {"code": reset_code(db, account[0])}
+        if action == "activate":
+            db.execute("UPDATE accounts SET active=1 WHERE n=?", (account[0],))
+        else:
+            # Never activated, so it holds no data
+            db.execute("DELETE FROM accounts WHERE n=?", (account[0],))
+        return {"ok": True}
+
+
+def create_admin(name):
+    """Command line: create the administrator, or let them choose a new password."""
+    try:
+        name = new_name(name)
+    except ValueError:
+        sys.exit("The name needs 3 to 30 characters: letters without accents, digits, dot, dash or underscore.")
+    with write_lock, database() as db:
+        account = db.execute("SELECT n, admin FROM accounts WHERE name=?", (name,)).fetchone()
+        if account and not account[1]:
+            sys.exit("This name already belongs to an ordinary account. Choose another one.")
+        if account:
+            number = account[0]
+        else:
+            number = add_account(db, name, admin=True)
+            claim_shared(db)
+        code = reset_code(db, number)
+    print(f"To choose the password of {name}, add this to the address of the app. It works once, for 24 hours:")
+    print(f"/#code={code}")
+
+
+def read_all(owner):
     result = {kind: [] for kind in KINDS}
     deleted = []
     with database() as db:
-        for kind, item_id, content in db.execute("SELECT kind, id, content FROM items ORDER BY n"):
+        for kind, item_id, content in db.execute(
+            "SELECT kind, id, content FROM items WHERE owner=? ORDER BY n", (owner,)
+        ):
             if content is None:
                 deleted.append(f"{kind}/{item_id}")
             else:
@@ -67,14 +329,31 @@ def read_all():
     return {**result, "supprimes": deleted}
 
 
-def write(kind, item_id, content):
+def check_quota(db, owner, content, new):
+    items, size = db.execute("SELECT count(*), total(length(content)) FROM items WHERE owner=?", (owner,)).fetchone()
+    limited = owner != SHARED and not db.execute("SELECT admin FROM accounts WHERE n=?", (owner,)).fetchone()[0]
+    if new and items >= (ACCOUNT_ITEMS if limited else MAX_ITEMS):
+        raise OverflowError
+    if limited:
+        size += db.execute(
+            "SELECT total(length(r.content)) FROM revisions r JOIN items i ON i.n=r.item WHERE i.owner=?", (owner,)
+        ).fetchone()[0]
+        if size + len(content) > ACCOUNT_BYTES:
+            raise OverflowError
+
+
+def write(owner, kind, item_id, content):
     """Store an item. A content of None deletes it. The previous version is kept."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with write_lock, database() as db:
-        previous = db.execute("SELECT n, content, updated FROM items WHERE kind=? AND id=?", (kind, item_id)).fetchone()
+        previous = db.execute(
+            "SELECT n, content, updated FROM items WHERE owner=? AND kind=? AND id=?", (owner, kind, item_id)
+        ).fetchone()
         if previous:
             if previous[1] == content:
                 return
+            if content is not None:
+                check_quota(db, owner, content, False)
             db.execute("INSERT INTO revisions(item, content, updated) VALUES(?,?,?)", previous)
             db.execute(
                 "DELETE FROM revisions WHERE item=? AND n NOT IN "
@@ -83,9 +362,11 @@ def write(kind, item_id, content):
             )
             db.execute("UPDATE items SET content=?, updated=? WHERE n=?", (content, now, previous[0]))
         elif content is not None:
-            if db.execute("SELECT count(*) FROM items").fetchone()[0] >= MAX_ITEMS:
-                raise OverflowError
-            db.execute("INSERT INTO items(kind, id, content, updated) VALUES(?,?,?,?)", (kind, item_id, content, now))
+            check_quota(db, owner, content, True)
+            db.execute(
+                "INSERT INTO items(owner, kind, id, content, updated) VALUES(?,?,?,?,?)",
+                (owner, kind, item_id, content, now),
+            )
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -97,7 +378,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, status, body, content_type="application/json; charset=utf-8"):
+    def reply(self, status, body, content_type="application/json; charset=utf-8", cookie=None):
         is_json = not isinstance(body, bytes)
         if is_json:
             body = json.dumps(body, ensure_ascii=False).encode()
@@ -112,6 +393,8 @@ class Handler(BaseHTTPRequestHandler):
             ("X-Robots-Tag", "noindex"),
         ):
             self.send_header(name, value)
+        if cookie is not None:
+            self.send_header("Set-Cookie", cookie)
         self.end_headers()
         if self.command != "HEAD":
             self.wfile.write(body)
@@ -121,6 +404,33 @@ class Handler(BaseHTTPRequestHandler):
         print(self.command, path, type(error).__name__, error, file=sys.stderr, flush=True)
         self.reply(500, {"error": "Server error"})
 
+    def token(self):
+        match = re.search(rf"(?:^|;\s*){COOKIE}=([\w-]+)", self.headers.get("Cookie") or "")
+        return match[1] if match else ""
+
+    def cookie(self, token):
+        # Browsers send Origin with every request that changes something
+        secure = "" if (self.headers.get("Origin") or "").startswith("http://") else "; Secure"
+        age = SESSION_DAYS * DAY if token else 0
+        return f"{COOKIE}={token}; Path=/; Max-Age={age}; HttpOnly; SameSite=Lax{secure}"
+
+    def account(self):
+        """The signed-in account, or None."""
+        with database() as db:
+            row = db.execute(
+                "SELECT a.n, a.name, a.admin FROM logins l JOIN accounts a ON a.n=l.account WHERE l.token=? AND l.until>?",
+                (fingerprint(self.token()), int(time.time())),
+            ).fetchone()
+        return row and {"id": row[0], "name": row[1], "admin": bool(row[2])}
+
+    def send_all(self):
+        if not ACCOUNTS:
+            return self.reply(200, read_all(SHARED))
+        account = self.account()
+        if not account:
+            return self.reply(401, {"error": "Sign in", "accounts": True, "registration": REGISTRATION})
+        self.reply(200, {**read_all(account["id"]), "account": account})
+
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
         try:
@@ -129,7 +439,14 @@ class Handler(BaseHTTPRequestHandler):
                     db.execute("SELECT 1 FROM items")
                 return self.reply(200, {"ok": True})
             if path == "/api":
-                return self.reply(200, read_all())
+                return self.send_all()
+            if path == "/api/accounts" and ACCOUNTS:
+                account = self.account()
+                if not account or not account["admin"]:
+                    return self.reply(403, {"error": "Request refused"})
+                with database() as db:
+                    rows = db.execute("SELECT name, admin, active FROM accounts ORDER BY active, name").fetchall()
+                return self.reply(200, [{"name": n, "admin": bool(a), "active": bool(v)} for n, a, v in rows])
             if path in FILES:
                 name, content_type = FILES[path]
                 return self.reply(200, (STATIC / name).read_bytes(), content_type)
@@ -141,27 +458,87 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
-    def do_PUT(self):
+    def read_body(self):
+        """The body of the request, or None once the request has been refused."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
         if not 0 <= length <= MAX_BYTES:
             self.close_connection = True
-            return self.reply(413, {"error": "Too large"})
-        body = self.rfile.read(length)
+            self.reply(413, {"error": "Too large"})
+            return None
+        return self.rfile.read(length)
+
+    def do_POST(self):
+        """Account requests."""
+        body = self.read_body()
+        if body is None:
+            return
+        action = re.fullmatch(r"/api/account/([a-z]+)", urllib.parse.urlsplit(self.path).path)
+        if self.headers.get("X-Apnea-Deck") != "1" or not action or not ACCOUNTS:
+            return self.reply(403, {"error": "Request refused"})
+        try:
+            body = json.loads(body)
+            if not isinstance(body, dict):
+                raise ValueError
+            action, public = action[1], {"register": register, "login": login, "reset": reset_password}
+            if action in public:
+                token = public[action](body)
+                if not token:
+                    return self.reply(202, {"ok": True, "active": False})
+                return self.reply(200, {"ok": True}, cookie=self.cookie(token))
+            account = self.account()
+            if action == "logout":
+                with write_lock, database() as db:
+                    db.execute("DELETE FROM logins WHERE token=?", (fingerprint(self.token()),))
+                return self.reply(200, {"ok": True}, cookie=self.cookie(""))
+            if not account:
+                return self.reply(401, {"error": "Sign in", "accounts": True, "registration": REGISTRATION})
+            if action == "renew":
+                with write_lock, database() as db:
+                    db.execute(
+                        "UPDATE logins SET until=? WHERE token=?",
+                        (int(time.time()) + SESSION_DAYS * DAY, fingerprint(self.token())),
+                    )
+                return self.reply(200, {"ok": True}, cookie=self.cookie(self.token()))
+            if action == "password":
+                return self.reply(200, {"ok": True}, cookie=self.cookie(change_password(account, body)))
+            if action in ("create", "link", "activate", "refuse") and account["admin"]:
+                return self.reply(200, manage(action, body))
+            self.reply(403, {"error": "Request refused"})
+        except Refused as error:
+            self.reply(error.status, {"error": str(error)})
+        except (ValueError, RecursionError):
+            self.reply(400, {"error": "Unreadable request"})
+        except Exception as error:
+            self.fail(error)
+
+    def do_PUT(self):
+        body = self.read_body()
+        if body is None:
+            return
         target = re.fullmatch(r"/api/([a-z]+)/([a-z0-9-]{1,40})", urllib.parse.urlsplit(self.path).path)
         # Another website cannot set this header
         if self.headers.get("X-Apnea-Deck") != "1" or not target or target[1] not in KINDS:
             return self.reply(403, {"error": "Request refused"})
         try:
+            owner = SHARED
+            if ACCOUNTS:
+                account = self.account()
+                if not account:
+                    return self.reply(401, {"error": "Sign in", "accounts": True, "registration": REGISTRATION})
+                owner = account["id"]
+            # The phone says whose data it is sending: it must never land in another account
+            if self.headers.get("X-Apnea-Deck-Account", "") != (str(owner) if ACCOUNTS else ""):
+                return self.reply(409, {"error": "Another account is signed in"})
             content = None
             if self.command == "PUT":
                 item = json.loads(body)
                 if not isinstance(item, dict) or item.get("id") != target[2]:
                     raise ValueError
                 content = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-            write(target[1], target[2], content)
+            write(owner, target[1], target[2], content)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})
@@ -174,7 +551,20 @@ class Handler(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    # A typing mistake must not leave everything open to anyone
+    if not ACCOUNTS and os.environ.get("APNEA_DECK_ACCOUNTS", "").strip().lower() not in ("", "0", "false", "no", "off"):
+        sys.exit("APNEA_DECK_ACCOUNTS must be 1 or 0.")
+    if REGISTRATION not in ("open", "approval", "closed"):
+        sys.exit("APNEA_DECK_REGISTRATION must be open, approval or closed.")
+    if sys.argv[1:]:
+        if len(sys.argv) != 3 or sys.argv[1] != "admin":
+            sys.exit("Usage: server.py [admin NAME]")
+        if not ACCOUNTS:
+            sys.exit("Accounts are off. Set APNEA_DECK_ACCOUNTS=1 and restart first.")
     prepare_database()
+    if sys.argv[1:]:
+        create_admin(sys.argv[2])
+        sys.exit()
     server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("APNEA_DECK_PORT", "8000"))), Handler)
     server.daemon_threads = True
     print("Apnea Deck is listening on port", server.server_port, flush=True)

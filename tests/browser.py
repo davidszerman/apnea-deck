@@ -1,4 +1,4 @@
-"""Browser test: two phones, synchronisation and offline use.
+"""Browser test: two phones, synchronisation, offline use and accounts.
 Needs Playwright: pip install playwright && playwright install chromium
 Run with: python tests/browser.py"""
 import json
@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import urllib.request
+from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -21,7 +22,7 @@ def stored():
         return json.load(r)
 
 
-def main():
+def shared():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8765"}
         server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
@@ -100,10 +101,146 @@ def main():
 
             assert not errors, errors
             browser.close()
-            print("OK")
         finally:
             server.kill()
             server.wait()
+
+
+def accounts():
+    url = "http://localhost:8766"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8766"}
+        server = None
+
+        def start(**settings):
+            nonlocal server
+            if server:
+                server.kill()
+                server.wait()
+            server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**env, **settings})
+            time.sleep(1)
+
+        try:
+            start()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone():
+                context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris")
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return context, page
+
+            def home(page):
+                page.goto(url)
+                page.wait_for_timeout(2500)
+                return page.locator(".ligne").all_inner_texts()
+
+            def create(page, title):
+                page.click("text=Nouvelle séance")
+                page.click("text=Apnée statique")
+                page.fill("#ti", title)
+                page.wait_for_timeout(2200)
+
+            # Both phones share a session before accounts exist
+            context, david = phone()
+            home(david)
+            create(david, "Shared before")
+            _, bob = phone()
+            assert any("Shared before" in t for t in home(bob))
+
+            on = {"APNEA_DECK_ACCOUNTS": "1"}
+            start(**on)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env={**env, **on},
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            assert any("Shared before" in t for t in home(david)), "The phone keeps its sessions while signed out"
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            david.click("text=Compte : david")
+            david.click("text=‹ Retour")
+            assert any("Shared before" in t for t in home(david)), "The administrator keeps what was shared"
+            assert "#code" not in david.url
+
+            home(bob)
+            bob.click("text=Créer un compte")
+            bob.fill("#nom", "Bob")
+            bob.fill("#mdp-password", "bob's password")
+            bob.click("button[type=submit]")
+            bob.wait_for_selector("text=Compte : bob")
+            bob.wait_for_timeout(1500)
+            assert not any("Shared before" in t for t in home(bob)), "It now belongs to the administrator"
+            create(bob, "Bob's session")
+            assert not any("Bob's session" in t for t in home(david))
+
+            # Signed out by the server during offline work: nothing is lost, nothing goes elsewhere
+            home(david)
+            david.locator(".ligne >> text=Modifier").first.click()
+            context.set_offline(True)
+            david.fill("#ti", "Changed offline")
+            david.wait_for_timeout(2000)
+            context.clear_cookies()
+            context.set_offline(False)
+            assert any("Changed offline" in t for t in home(david))
+            assert "Reconnectez-vous" in david.inner_text(".alerte")
+            david.click("text=Se connecter")
+            david.fill("#nom", "bob")
+            david.fill("#mdp-password", "bob's password")
+            david.click("button[type=submit]")
+            david.wait_for_timeout(2000)
+            assert any("Changed offline" in t for t in david.locator(".ligne").all_inner_texts()), "Another account does not replace unsent changes"
+            assert not any("Changed offline" in t for t in home(bob)), "They do not reach the other account"
+            david.click("text=Se connecter")
+            assert david.input_value("#nom") == "david"
+            david.fill("#mdp-password", "david's password")
+            david.click("button[type=submit]")
+            david.wait_for_selector("text=Compte : david")
+            david.wait_for_timeout(1500)
+
+            # A new phone receives the change
+            _, other = phone()
+            home(other)
+            other.click("text=Se connecter")
+            other.fill("#nom", "david")
+            other.fill("#mdp-password", "wrong password")
+            other.click("button[type=submit]")
+            other.wait_for_selector("text=Identifiant ou mot de passe incorrect.")
+            other.fill("#mdp-password", "david's password")
+            other.click("button[type=submit]")
+            other.wait_for_selector("text=Changed offline")
+
+            david.click("text=Compte : david")
+            david.click("text=Gérer les comptes")
+            david.click("text=Lien de mot de passe")
+            assert "/#code=" in david.input_value("#tx")
+            assert david.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+
+            # Signing out removes the sessions from the phone
+            bob.click("text=Compte : bob")
+            bob.click("button:text-is('Se déconnecter')")
+            bob.wait_for_selector("text=Sans compte, tout reste sur ce téléphone.")
+            assert not any("Bob's session" in t for t in home(bob))
+
+            # Accounts turned off: the phone does not send private sessions to everyone
+            start()
+            home(other)
+            assert "désactivés" in other.inner_text(".alerte")
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "/api") as r:
+                assert json.load(r)["seances"] == []
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def main():
+    # Separate servers and browsers, so both run at the same time
+    with ProcessPoolExecutor(2) as pool:
+        for job in [pool.submit(shared), pool.submit(accounts)]:
+            job.result()
+    print("OK")
 
 
 if __name__ == "__main__":
