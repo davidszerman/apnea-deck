@@ -9,6 +9,9 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Optional account e-mails through an existing SMTP server, off by default: account created, account activated, forgotten password, and a notice to the administrator when an account is waiting. A test button is in “Manage accounts”. (#13)
 - Optional e-mail address for each account, confirmed through a link, visible to its owner and the administrator only, and never kept on the phone. (#13)
 - `APNEA_DECK_URL` and `APNEA_DECK_SMTP_*` settings. The app does not start if they are incomplete. (#13)
+- “Distances (dynamic)” timer: one distance for each breath-hold, with starts at a fixed interval or after a number of breaths. (#18)
+- Recoveries can be a number of breaths instead of a time, except with alternating buddies. The next breath-hold then starts only when the instructor taps “Start”. (#18)
+- Two safety reminders: start only after the previous diver's OK sign, with distances, and never hyperventilate, wherever breaths are counted. (#18)
 
 ### Changed
 
@@ -19,6 +22,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Before updating
 
 - Back up the `data` folder: a table is added to the database at the first start.
+- An older version of the app cannot open a session that uses the new timers. Reload the page on every phone before using them. (#18)
 
 ## 1.5.1
 
