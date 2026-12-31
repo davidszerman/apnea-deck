@@ -4,10 +4,21 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- Optional account e-mails through an existing SMTP server, off by default: account created, account activated, forgotten password, and a notice to the administrator when an account is waiting. A test button is in “Manage accounts”. (#13)
+- Optional e-mail address for each account, confirmed through a link, visible to its owner and the administrator only, and never kept on the phone. (#13)
+- `APNEA_DECK_URL` and `APNEA_DECK_SMTP_*` settings. The app does not start if they are incomplete. (#13)
+
 ### Changed
 
 - “Breath-holds and recoveries” has one field for each breath-hold and each recovery, in order, with − and + buttons in steps of 5 seconds. Two boxes give the same duration or the same recovery to all of them. Same for “Static, alternating buddies”, with one recovery per set. The stored format does not change. (#17)
 - “Récupération” replaces “repos” in French, and “recovery” replaces “rest” in English. Sessions pasted with the old words are still understood. (#17)
+- The privacy texts in the help mention the e-mail address. (#13)
+
+### Before updating
+
+- Back up the `data` folder: a table is added to the database at the first start.
 
 ## 1.5.1
 

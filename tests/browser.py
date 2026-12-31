@@ -1,4 +1,4 @@
-"""Browser test: two phones, synchronisation, offline use and accounts.
+"""Browser test: two phones, synchronisation, offline use, accounts and e-mails.
 Needs Playwright: pip install playwright && playwright install chromium
 Run with: python tests/browser.py"""
 import json
@@ -14,6 +14,8 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
+
+from fake_smtp import FakeSmtp
 
 URL = "http://localhost:8765"
 SERVER = Path(__file__).resolve().parent.parent / "app" / "server.py"
@@ -704,10 +706,140 @@ def accounts():
             server.wait()
 
 
+def mails():
+    url = "http://localhost:8767"
+    with tempfile.TemporaryDirectory() as folder, tempfile.TemporaryDirectory() as keys, sync_playwright() as p:
+        mail = FakeSmtp(keys)
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8767", **mail.settings(url)}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(locale="fr-FR"):
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale=locale).new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=f"{os.environ['SHOTS']}/{name}.png", full_page=True)
+
+            def follow(page):
+                """Open the link of the next e-mail, like a tap in the mail app."""
+                recipient, subject, text = mail.next()
+                page.goto("about:blank")
+                page.goto(re.search(r"^http\S+$", text, re.M)[0])
+                return recipient, subject
+
+            # The administrator chooses a password, then adds an address
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            david = phone()
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            david.click("text=Compte : david")
+            david.click("text=Gérer les comptes")
+            david.click("text=Envoyer un e-mail d'essai")
+            david.wait_for_selector("text=Ajoutez et confirmez d'abord votre adresse")
+            david.click("text=‹ Retour")
+            david.click("button:text-is('Adresse e-mail')")
+            david.fill("#mel", "david@example.org")
+            david.fill("#mdp-current", "david's password")
+            david.click("button[type=submit]")
+            david.wait_for_selector("text=ouvrez le lien envoyé à david@example.org")
+            shot(david, "address")
+            assert "example.org" not in david.evaluate("JSON.stringify(localStorage)"), "Not kept on the phone"
+            assert follow(david)[1] == "Confirmez votre adresse pour Apnea Deck"
+            david.click("text=Confirmer mon adresse")
+            david.wait_for_selector("text=Adresse confirmée.")
+
+            # Someone registers in English and confirms their address in another browser
+            bob = phone("en-GB")
+            ready(bob, url)
+            bob.click("text=Create an account")
+            bob.fill("#nom", "bob")
+            bob.fill("#mdp-password", "bob's password")
+            bob.fill("#mel", "bob@example.org")
+            shot(bob, "register")
+            bob.click("button[type=submit]")
+            bob.wait_for_selector("text=open the link sent to bob@example.org")
+            elsewhere = phone("en-GB")
+            assert follow(elsewhere) == ("bob@example.org", "Your Apnea Deck account has been created")
+            elsewhere.click("text=Confirm my address")
+            elsewhere.wait_for_selector("text=Address confirmed.")
+            assert mail.next()[:2] == ("david@example.org", "Un compte Apnea Deck attend votre activation")
+
+            # The administrator activates one with an address and one without, and invites a third person
+            phone_without = phone()
+            ready(phone_without, url)
+            phone_without.click("text=Créer un compte")
+            phone_without.fill("#nom", "eve")
+            phone_without.fill("#mdp-password", "eve's password")
+            phone_without.click("button[type=submit]")
+            phone_without.wait_for_selector("text=Compte créé.")
+            mail.next()
+            ready(david, url)
+            david.click("text=Compte : david")
+            david.click("text=Gérer les comptes")
+            david.locator(".carte", has_text="eve").locator("text=Activer").click()
+            david.wait_for_selector("text=prévenez la personne vous-même")
+            david.locator(".carte", has_text="bob@example.org").locator("text=Activer").click()
+            assert mail.next()[:2] == ("bob@example.org", "Your Apnea Deck account is active")
+            david.wait_for_selector(".carte:has-text('bob') >> text=Lien de mot de passe")
+            david.fill("#nom", "carol")
+            david.fill("#mel", "carol@example.org")
+            david.click("text=Créer un compte et son lien")
+            david.wait_for_selector("text=Lien envoyé à carol@example.org.")
+            david.wait_for_selector("text=carol@example.org · Non confirmée")
+            assert mail.next()[0] == "carol@example.org"
+            david.click("text=Envoyer un e-mail d'essai")
+            david.wait_for_selector("text=E-mail d'essai envoyé à david@example.org.")
+            assert mail.next()[1] == "Essai d'envoi d'Apnea Deck"
+            shot(david, "manage")
+
+            # Forgotten password, then the address is deleted
+            ready(bob, url)
+            bob.click("text=Sign in")
+            bob.click("text=Forgotten password?")
+            bob.fill("#nom", "bob")
+            bob.click("text=Get a link")
+            bob.wait_for_selector("text=a link has just been sent")
+            shot(bob, "forgotten")
+            assert follow(bob)[1] == "Choose a new Apnea Deck password"
+            bob.fill("#mdp-password", "bob's new password")
+            bob.click("text=Save")
+            bob.click("text=Account: bob")
+            bob.click("button:text-is('E-mail address')")
+            bob.wait_for_selector(".mel:text-is('bob@example.org')")
+            bob.click("text=Delete my address")
+            bob.click("button:text-is('Sure?')")
+            bob.wait_for_selector("text=Address deleted.")
+
+            # A broken mail server is reported, and links can still be copied
+            mail.secret = "changed"
+            david.click("text=Envoyer un e-mail d'essai")
+            david.wait_for_selector("text=L'envoi a échoué.")
+            david.click("text=‹ Retour")
+            david.click("text=Gérer les comptes")
+            david.wait_for_selector("text=Le dernier e-mail n'est pas parti.")
+            david.locator(".carte", has_text="bob").locator("text=Lien de mot de passe").click()
+            assert "/#code=" in david.input_value("#tx")
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def main():
-    # Separate servers and browsers, so both run at the same time
-    with ProcessPoolExecutor(2) as pool:
-        for job in [pool.submit(shared), pool.submit(accounts)]:
+    # Separate servers and browsers, so they run at the same time
+    with ProcessPoolExecutor(3) as pool:
+        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails)]:
             job.result()
     print("OK")
 

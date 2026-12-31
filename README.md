@@ -62,10 +62,11 @@ Everything is stored in `data/apnea-deck.db`. Include this folder in your backup
 | `APNEA_DECK_FRAME_ANCESTORS` | empty | Origins allowed to embed the app, separated by spaces |
 | `APNEA_DECK_ACCOUNTS` | off | `1` turns accounts on |
 | `APNEA_DECK_REGISTRATION` | `approval` | Who can create an account: `open`, `approval` or `closed` |
+| `APNEA_DECK_SMTP_HOST` | empty | Mail server for the account e-mails, see [below](#account-e-mails) |
 
 ## Accounts
 
-Accounts are off by default. When they are on, each account has its own sessions, debriefs, templates and saved exercises. An account is a username and a password: no e-mail address is asked for. Whoever manages the server can still read the database.
+Accounts are off by default. When they are on, each account has its own sessions, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. Whoever manages the server can still read the database.
 
 1. Back up the `data` folder.
 2. Add this to the service in `compose.yaml`, then run `docker compose up -d`:
@@ -92,10 +93,33 @@ Accounts are off by default. When they are on, each account has its own sessions
 
 - **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and session dates are never public. The administrator can hide someone else's public session, without changing or deleting it.
 - **Templates**: session templates and saved exercises are private to each account. The administrator can offer their own to everyone, including people without an account, and hide the ones provided with the app. The instructor's name is not included.
-- **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. The administrator runs the command of step 3 again for their own account.
+- **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. With [account e-mails](#account-e-mails), people can also receive a link themselves. The administrator runs the command of step 3 again for their own account.
 - **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
 - **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.
 - **Going back to a version without accounts** would show everyone's sessions to everyone. Restore the backup instead.
+
+## Account e-mails
+
+Off by default. The app can use an existing SMTP server to tell people that their account was created or activated, to send them a link when they forget their password, and to tell the administrator that an account is waiting. It needs accounts.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APNEA_DECK_URL` | empty | Public address of the app, used in the links |
+| `APNEA_DECK_SMTP_HOST` | empty | SMTP server. Empty: no e-mail |
+| `APNEA_DECK_SMTP_PORT` | `587` | Port, often `465` with `tls` |
+| `APNEA_DECK_SMTP_SECURITY` | `starttls` | `starttls` or `tls`. The certificate is always verified |
+| `APNEA_DECK_SMTP_USER` | empty | Username, if the server asks for one |
+| `APNEA_DECK_SMTP_PASSWORD` | empty | Password. Keep it out of any public repository |
+| `APNEA_DECK_SMTP_FROM` | empty | Sender address |
+
+1. Set these variables and restart. The app does not start if they are incomplete, and says why.
+2. In “My account”, open “E-mail address”, add yours, and open the link you receive. You will then be told about accounts waiting for activation.
+3. In “Manage accounts”, tap “Send a test e-mail”.
+
+- **Addresses** are optional, used only once confirmed through a link, visible to their owner and the administrator, and deleted on request. They are in the database, so also in its backups.
+- **Links**: a forgotten password link works once, for 1 hour. The administrator never receives one: they use the command on the server.
+- **If the mail server is down**, the app keeps working, and the administrator can still copy a password link by hand.
+- **Limits**: 5 password e-mails per hour for each account, 5 confirmations per day for each account and each address, and 100 of these e-mails per hour in total.
 
 ## Development
 

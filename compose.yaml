@@ -13,6 +13,12 @@ services:
     # environment:
     #   APNEA_DECK_ACCOUNTS: "1"
     #   APNEA_DECK_REGISTRATION: approval
+    # Optional account e-mails. Keep the password in a .env file next to this one
+    #   APNEA_DECK_URL: https://apnea.example.org
+    #   APNEA_DECK_SMTP_HOST: smtp.example.org
+    #   APNEA_DECK_SMTP_USER: user
+    #   APNEA_DECK_SMTP_PASSWORD: ${SMTP_PASSWORD}
+    #   APNEA_DECK_SMTP_FROM: apnea@example.org
     volumes:
       # Create this folder first and give it to user 1000 (see README)
       - ./data:/data
