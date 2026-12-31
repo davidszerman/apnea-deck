@@ -9,7 +9,8 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
 - **Timers**: fixed departures, sets with recovery, alternating buddy pairs, free timer, and breaks.
-- **Exercise library**: save your usual exercises and reuse them in any session.
+- **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
+- **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
 - **Optional debrief**: note what was done, skipped, changed or replaced.
 - **Print and export**: PDF or Word, to bring a paper copy to the pool.
 - **Duplicate** an existing session to prepare the next one.
@@ -63,7 +64,7 @@ Everything is stored in `data/apnea-deck.db`. Include this folder in your backup
 
 ## Accounts
 
-Accounts are off by default. When they are on, each account has its own sessions, debriefs and saved exercises. An account is a username and a password: no e-mail address is asked for. Whoever manages the server can still read the database.
+Accounts are off by default. When they are on, each account has its own sessions, debriefs, templates and saved exercises. An account is a username and a password: no e-mail address is asked for. Whoever manages the server can still read the database.
 
 1. Back up the `data` folder.
 2. Add this to the service in `compose.yaml`, then run `docker compose up -d`:
@@ -88,7 +89,8 @@ Accounts are off by default. When they are on, each account has its own sessions
 | `open` | Anyone who can reach the address |
 | `closed` | Only the administrator, who sends the person a link to choose a password |
 
-- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and saved exercises are never public. The administrator can hide someone else's public session, without changing or deleting it.
+- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs are never public. The administrator can hide someone else's public session, without changing or deleting it.
+- **Templates**: session templates and saved exercises are private to each account. The administrator can offer their own to everyone, including people without an account, and hide the ones provided with the app. The instructor's name is not included.
 - **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. The administrator runs the command of step 3 again for their own account.
 - **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
 - **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.

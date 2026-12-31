@@ -1,0 +1,500 @@
+{
+ "seances": [
+  {
+   "id": "modele-1",
+   "titre": "Turns and hypercapnia",
+   "note": "",
+   "debut": "21:00",
+   "fin": "22:30",
+   "ex": [
+    {
+     "id": "modele-1-0",
+     "nom": "Introduction",
+     "cat": "Autre",
+     "min": 5,
+     "lignes": [
+      "Goal: turns and sets",
+      "! No hyperventilation",
+      "! Coming up early is always allowed"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-1",
+     "nom": "Warm-up",
+     "cat": "Échauffement",
+     "min": 15,
+     "lignes": [
+      "250 m front crawl, speed up slightly on each length",
+      "50 m fartlek",
+      "4 x 25 m, 10 breaths maximum"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-2",
+     "nom": "Turns",
+     "cat": "Technique",
+     "min": 10,
+     "lignes": [
+      "3 or 4 turns, shallow end then deep end",
+      "Touch the wall, no wasted movement"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-3",
+     "nom": "Recovery",
+     "cat": "Récupération",
+     "min": 5,
+     "lignes": [
+      "Feedback and briefing"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-4",
+     "nom": "Sets 1",
+     "cat": "Dynamique",
+     "min": 20,
+     "lignes": [
+      "8 x 25 m, 6-5-4-3-4-5-6 breaths",
+      "! Start behind the fins of the previous diver, who ensures safety"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-5",
+     "nom": "Recovery",
+     "cat": "Récupération",
+     "min": 5,
+     "lignes": [
+      "Easy swimming, very relaxed"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-6",
+     "nom": "Sets 2",
+     "cat": "Dynamique",
+     "min": 20,
+     "lignes": [
+      "4 x 50 m, start every 3 minutes",
+      "Easier version: 25 m",
+      "! Safety by the previous diver, 30 s between divers"
+     ],
+     "ch": {
+      "t": "departs",
+      "n": 4,
+      "dur": 180,
+      "recup": 120
+     }
+    },
+    {
+     "id": "modele-1-7",
+     "nom": "Recovery",
+     "cat": "Récupération",
+     "min": 5,
+     "lignes": [
+      "50 m on the back, arms along the body"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-1-8",
+     "nom": "Conclusion",
+     "cat": "Autre",
+     "min": 5,
+     "lignes": [
+      "Debrief"
+     ],
+     "ch": null
+    }
+   ],
+   "disc": "dynamique"
+  },
+  {
+   "id": "modele-2",
+   "titre": "Relaxation and static",
+   "note": "",
+   "debut": "21:00",
+   "fin": "22:30",
+   "ex": [
+    {
+     "id": "modele-2-0",
+     "nom": "Introduction",
+     "cat": "Autre",
+     "min": 5,
+     "lignes": [
+      "Presentation, goals",
+      "! No weights, no hyperventilation",
+      "! Nobody ever leaves the circle"
+     ],
+     "ch": null
+    },
+    {
+     "id": "modele-2-1",
+     "nom": "Warm-up",
+     "cat": "Échauffement",
+     "min": 15,
+     "lignes": [
+      "4 laps front crawl, 4 lengths breaststroke",
+      "Be moved by your buddy",
+      "Test the signals both ways"
+     ],
+     "ch": {
+      "t": "series",
+      "n": 3,
+      "durs": [
+       30,
+       45,
+       60
+      ],
+      "repos": [
+       60
+      ],
+      "bin": false,
+      "sig": 0
+     }
+    },
+    {
+     "id": "modele-2-2",
+     "nom": "Static hypercapnia",
+     "cat": "Statique",
+     "min": 15,
+     "lignes": [
+      "8 breath-holds of 1 minute",
+      "! Stay in the circle, recovery breaths"
+     ],
+     "ch": {
+      "t": "series",
+      "n": 8,
+      "durs": [
+       60
+      ],
+      "repos": [
+       90,
+       75,
+       60,
+       45,
+       45,
+       30,
+       30
+      ],
+      "bin": false,
+      "sig": 15
+     }
+    },
+    {
+     "id": "modele-2-3",
+     "nom": "Recovery",
+     "cat": "Récupération",
+     "min": 5,
+     "lignes": [
+      "Calm breathing"
+     ],
+     "ch": {
+      "t": "pause",
+      "dur": 300
+     }
+    },
+    {
+     "id": "modele-2-4",
+     "nom": "Static with a buddy",
+     "cat": "Statique",
+     "min": 35,
+     "lignes": [
+      "Do not push, adapt durations to each diver",
+      "! One watches while the other holds"
+     ],
+     "ch": {
+      "t": "series",
+      "n": 4,
+      "durs": [
+       60,
+       90,
+       120,
+       150
+      ],
+      "repos": [
+       60
+      ],
+      "bin": true,
+      "sig": 15
+     }
+    },
+    {
+     "id": "modele-2-5",
+     "nom": "Recovery",
+     "cat": "Récupération",
+     "min": 5,
+     "lignes": [
+      "4 x 30 s, controlled breathing"
+     ],
+     "ch": {
+      "t": "series",
+      "n": 4,
+      "durs": [
+       30
+      ],
+      "repos": [
+       30
+      ],
+      "bin": false,
+      "sig": 0
+     }
+    },
+    {
+     "id": "modele-2-6",
+     "nom": "Conclusion",
+     "cat": "Autre",
+     "min": 5,
+     "lignes": [
+      "Debrief"
+     ],
+     "ch": null
+    }
+   ],
+   "disc": "statique"
+  }
+ ],
+ "biblio": [
+  {
+   "id": "type-1",
+   "nom": "Introduction",
+   "cat": "Autre",
+   "min": 5,
+   "lignes": [
+    "Goal of the session",
+    "! No hyperventilation",
+    "! Coming up early is always allowed"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-2",
+   "nom": "250 m front crawl",
+   "cat": "Échauffement",
+   "min": 8,
+   "lignes": [
+    "Speed up slightly on each length"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-3",
+   "nom": "Fartlek 50 m",
+   "cat": "Échauffement",
+   "min": 3,
+   "lignes": [
+    "Half a length on a breath-hold, half a length of recovery",
+    "Steady, smooth, ears"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-4",
+   "nom": "Progressive breath-holds",
+   "cat": "Échauffement",
+   "min": 7,
+   "lignes": [
+    "Do not push",
+    "! An instructor watches"
+   ],
+   "ch": {
+    "t": "series",
+    "n": 3,
+    "durs": [
+     30,
+     45,
+     60
+    ],
+    "repos": [
+     60
+    ],
+    "bin": false,
+    "sig": 0
+   }
+  },
+  {
+   "id": "type-5",
+   "nom": "Turns",
+   "cat": "Technique",
+   "min": 10,
+   "lignes": [
+    "3 or 4 turns, shallow end then deep end",
+    "Touch the wall, no wasted movement"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-6",
+   "nom": "Body position with a kickboard",
+   "cat": "Technique",
+   "min": 15,
+   "lignes": [
+    "4 x 25 m, 4 breaths",
+    "4 x 25 m with a kickboard",
+    "4 x 25 m",
+    "Count the fin kicks before and after",
+    "! Safety by the previous diver"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-7",
+   "nom": "Duck dives",
+   "cat": "Technique",
+   "min": 10,
+   "lignes": [
+    "Clean duck dives and exits",
+    "Ears"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-8",
+   "nom": "8 x 25 m, counted breaths",
+   "cat": "Dynamique",
+   "min": 20,
+   "lignes": [
+    "6-5-4-3-4-5-6 breaths",
+    "! Start behind the fins of the previous diver, who ensures safety"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-9",
+   "nom": "4 x 50 m, start every 3 min",
+   "cat": "Dynamique",
+   "min": 15,
+   "lignes": [
+    "Easier version: 25 m",
+    "! Safety by the previous diver, 30 s between divers"
+   ],
+   "ch": {
+    "t": "departs",
+    "n": 4,
+    "dur": 180,
+    "recup": 120
+   }
+  },
+  {
+   "id": "type-10",
+   "nom": "Relaxation, body scan",
+   "cat": "Statique",
+   "min": 10,
+   "lignes": [
+    "Be moved by your buddy",
+    "As little movement as possible",
+    "Test the signals both ways"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-11",
+   "nom": "Static hypercapnia, 8 x 1 min",
+   "cat": "Statique",
+   "min": 15,
+   "lignes": [
+    "! No weights, stay in the circle",
+    "! Signal every 15 s, recovery breaths"
+   ],
+   "ch": {
+    "t": "series",
+    "n": 8,
+    "durs": [
+     60
+    ],
+    "repos": [
+     90,
+     75,
+     60,
+     45,
+     45,
+     30,
+     30
+    ],
+    "bin": false,
+    "sig": 15
+   }
+  },
+  {
+   "id": "type-12",
+   "nom": "Static with a buddy, 1 min to 2 min 30",
+   "cat": "Statique",
+   "min": 25,
+   "lignes": [
+    "Do not push, adapt durations to each diver",
+    "! No weights, one watches while the other holds",
+    "! Agree on the signals before starting"
+   ],
+   "ch": {
+    "t": "series",
+    "n": 4,
+    "durs": [
+     60,
+     90,
+     120,
+     150
+    ],
+    "repos": [
+     60
+    ],
+    "bin": true,
+    "sig": 15
+   }
+  },
+  {
+   "id": "type-13",
+   "nom": "Static, free timer",
+   "cat": "Statique",
+   "min": 10,
+   "lignes": [
+    "Target time announced before starting",
+    "! No weights, one watcher per diver"
+   ],
+   "ch": {
+    "t": "libre",
+    "sig": 15
+   }
+  },
+  {
+   "id": "type-14",
+   "nom": "Calm recovery",
+   "cat": "Récupération",
+   "min": 5,
+   "lignes": [
+    "Controlled breathing"
+   ],
+   "ch": {
+    "t": "pause",
+    "dur": 300
+   }
+  },
+  {
+   "id": "type-15",
+   "nom": "50 m on the back",
+   "cat": "Récupération",
+   "min": 5,
+   "lignes": [
+    "Arms along the body, breathe out well"
+   ],
+   "ch": null
+  },
+  {
+   "id": "type-16",
+   "nom": "Conclusion",
+   "cat": "Autre",
+   "min": 5,
+   "lignes": [
+    "Debrief"
+   ],
+   "ch": null
+  }
+ ],
+ "bilans": [],
+ "cours": null,
+ "moi": "",
+ "sync": {}
+}

@@ -191,6 +191,38 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.get("", "/api/public")[0]["session"]["titre"], "Again")
         self.assertEqual(self.get(bob)["hidden"], [])
 
+    def test_templates(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        read = lambda cookie: self.get(cookie, "/api/templates")
+
+        def offer(cookie, owner, kind, item):
+            headers = {**HEADER, "Cookie": cookie, "X-Apnea-Deck-Account": str(owner)}
+            return self.request("PUT", f"/api/{kind}/{item['id']}", {**item, "commun": True}, headers)[0]
+
+        self.assertEqual(offer(david, 1, "modeles", {"id": "m", "titre": "Template", "enc": "Someone"}), 200)
+        self.assertEqual(offer(david, 1, "biblio", {"id": "e", "nom": "Exercise"}), 200)
+        self.assertEqual(offer(david, 1, "bilans", {"id": "b"}), 200)
+        self.assertEqual(offer(bob, 2, "modeles", {"id": "x"}), 200)
+        # Without an account too. Not the debrief, not what Bob tried to offer, not the instructor's name
+        for cookie in ("", bob):
+            found = {i["kind"]: i["item"] for i in read(cookie)["items"]}
+            self.assertEqual(sorted(found), ["biblio", "modeles"])
+            self.assertEqual(found["modeles"]["titre"], "Template")
+            self.assertNotIn("enc", found["modeles"])
+        self.assertEqual(read(david)["items"], [])
+        self.assertEqual(self.get("", "/api/public"), [], "Templates are not public sessions")
+        self.assertEqual(self.get(bob)["modeles"], [{"id": "x", "commun": True}])
+
+        self.assertEqual(self.post("template", {"id": "type-3", "hidden": True}, bob)[0], 403)
+        self.assertEqual(self.post("template", {"id": "type-3", "hidden": True})[0], 401)
+        self.assertEqual(self.post("template", {"id": "other", "hidden": True}, david)[0], 400)
+        for _ in range(2):
+            self.assertEqual(self.post("template", {"id": "type-3", "hidden": True}, david)[0], 200)
+        self.assertEqual(read("")["hidden"], ["type-3"])
+        self.assertEqual(self.post("template", {"id": "type-3", "hidden": False}, david)[0], 200)
+        self.assertEqual(read("")["hidden"], [])
+
     def test_passwords(self):
         david = self.admin()
         phone = self.post("register", {"name": "bob", "password": PASSWORD})[2]
