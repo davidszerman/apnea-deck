@@ -1549,6 +1549,7 @@ def local_page(browser, errors, clock=False, **options):
         window.voices = [{ name: "fr", lang: "fr-FR", localService: true }, { name: "en", lang: "en_GB", localService: true }, { name: "net", lang: "fr-FR", localService: false }];
         Object.defineProperty(window, "speechSynthesis", { value: { getVoices: () => voices, addEventListener() {}, cancel() { said.push("-") }, speak(u) { if (u.text.trim()) said.push(u.voice.name + ": " + u.text) } } });
         window.SpeechSynthesisUtterance = class { constructor(t) { this.text = t } };""")
+    page.set_default_timeout(8000)
     if clock:
         page.clock.install()
     return page
@@ -1719,7 +1720,116 @@ def running_timer():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer]
+CONTRAST = """() => {
+    const rgb = c => c.match(/[\\d.]+/g).map(Number), light = c => { const [r, g, b] = c.slice(0, 3).map(v => (v /= 255) <= .03928 ? v / 12.92 : ((v + .055) / 1.055) ** 2.4); return .2126 * r + .7152 * g + .0722 * b };
+    const under = e => { for (; e; e = e.parentElement) { const c = rgb(getComputedStyle(e).backgroundColor); if (c.length < 4 || c[3]) return c } return [0, 0, 0] };
+    return [...document.querySelectorAll("body *")].filter(e => e.offsetParent && !e.closest("#fiche, #urgence, svg, option, .passe") && ([...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim()) || /INPUT|SELECT|TEXTAREA/.test(e.tagName)))
+        .map(e => { const a = light(rgb(getComputedStyle(e).color)), b = light(under(e)); return [(Math.max(a, b) + .05) / (Math.min(a, b) + .05), e.tagName + "." + e.className + "#" + e.id + " " + e.textContent.slice(0, 40)] }).filter(([c]) => c < 7) }"""
+
+
+def dark_display():
+    url = "http://localhost:8772"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8772"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True, color_scheme="dark")
+            page.goto(url)
+            background = lambda: page.evaluate("getComputedStyle(document.body).backgroundColor")
+            LIGHT, DARK = "rgb(255, 255, 255)", "rgb(0, 0, 0)"
+            assert background() == LIGHT, "Light by default, even if the phone is dark"
+            page.select_option("#vue", "auto")
+            assert background() == DARK
+            page.emulate_media(color_scheme="light")
+            until(page, "() => getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")
+            paste(page, """# Colours | 12:00-13:00, statique, niveaux AP
+## Sets | 10
+Calm
+! Never alone
+> 2 x 1:00 récup 0:30
+## Swim | 60
+> 3 x 25 m inspirations 4""")
+            look = lambda i: page.evaluate("i => { const l = []; for (const e of document.querySelectorAll(i + ',' + i + ' *')) { const s = getComputedStyle(e); l.push(s.color + s.backgroundColor + s.borderTopColor) } return l }", i)
+            page.click("text=Imprimer, PDF ou Word")
+            sheet = look("#fiche")
+            page.click("text=‹ Retour")
+            launch(page)
+            page.click("text=Incident")
+            incident = look("#urgence")
+            page.click("text=Fermer")
+
+            page.evaluate("localStorage.setItem('bassin-affichage', 'sombre')")
+            page.reload()
+            assert background() == DARK, "Kept after a reload"
+            def readable(where):
+                weak = page.evaluate(CONTRAST)
+                assert not weak, (where, weak)
+            readable("paused")
+            page.click("#go")
+            readable("breath-hold")
+            colours = [page.evaluate("getComputedStyle(document.getElementById('chrono')).backgroundColor")]
+            page.clock.run_for(52_000)
+            readable("last seconds")
+            colours.append(page.evaluate("getComputedStyle(document.getElementById('chrono')).backgroundColor"))
+            page.clock.run_for(12_000)
+            readable("recovery")
+            colours.append(page.evaluate("getComputedStyle(document.getElementById('chrono')).backgroundColor"))
+            assert len(set(colours)) == 3, colours
+            page.click("text=Objectifs")
+            readable("goals")
+            page.click("text=Incident")
+            assert look("#urgence") == incident, "Same incident screen"
+            page.click("text=Fermer")
+            for state in "012":
+                page.evaluate("s => document.getElementById('ecart').dataset.r = s", state)
+                readable("lateness " + state)
+            page.click(".bas button:first-child")
+            readable("programme")
+            page.click("text=Retour à la séance")
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            readable("debrief")
+            page.click("text=Enregistrer le bilan")
+            readable("home")
+            page.click("summary")
+            page.locator(".ligne >> text=Modifier").first.click()
+            readable("session")
+            page.click("text=Imprimer, PDF ou Word")
+            readable("print page")
+            assert look("#fiche") == sheet, "Same printed sheet"
+            page.emulate_media(media="print")
+            assert background() == LIGHT
+            page.emulate_media(media="screen")
+            page.click("text=‹ Retour")
+            page.locator(".carte >> text=Modifier").last.click()
+            readable("exercise")
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.click("text=Voir et définir mes exercices")
+            readable("library")
+            page.click("text=‹ Retour")
+            page.click("text=Voir les séances modèles")
+            page.locator(".pile button").first.click()
+            readable("template")
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.click("text=Mode d'emploi")
+            readable("help")
+            page.click("text=‹ Retour")
+            page.select_option("#langue", "en")
+            page.select_option("#vue", label="Light")
+            assert background() == LIGHT
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display]
 
 
 def main():
