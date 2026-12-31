@@ -9,9 +9,11 @@ import sys
 import tempfile
 import time
 import urllib.request
+import zipfile
 from concurrent.futures import ProcessPoolExecutor
 from datetime import date, timedelta
 from pathlib import Path
+from xml.etree import ElementTree
 
 from playwright.sync_api import sync_playwright
 
@@ -1320,10 +1322,226 @@ def estimates():
             server.wait()
 
 
+def levels():
+    """Goals of the supervised levels: values, places where they appear, administrator, old and unknown data."""
+    url = "http://localhost:8770"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8770"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            stored = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            text = lambda page: page.inner_text("#app")
+            safety = "Objectifs de fin de formation, pas un programme du jour. Jamais d'hyperventilation, jamais sans surveillance."
+            safety_en = "End-of-course goals, not today's programme. Never hyperventilate, never without supervision."
+
+            def shot(page, name, **options):
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=f"{os.environ['SHOTS']}/{name}.png", **options)
+
+            def phone(**options):
+                context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris", **options)
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            # Without accounts: the provided values, nothing to edit
+            page = phone()
+            ready(page, url)
+            assert "Objectifs par niveau" not in text(page)
+            page.click("text=Coller un texte")
+            page.fill("#imp", "# Levels | 12:00-13:00, dynamique, niveaux tous\n## Step | 5\n> 2 x 1:00 récup 0:30")
+            page.click("button:text-is('Ajouter')")
+            session = lambda: stored(page)["seances"][-1]
+            assert session()["note"] == "niveaux tous" and "niv" not in session(), session()
+            assert page.locator(".niv input").count() == 5 and page.locator(".niv input:checked").count() == 0
+            assert safety not in text(page)
+            page.click("text=Imprimer, PDF ou Word")
+            assert safety not in page.inner_text("#fiche")
+            page.click("text=‹ Retour")
+            for code, goals in {
+                "AEL": ["Distance : 25 m", "Statique : 1:30", "Profondeur : 10 m"],
+                "AP": ["Distance : 50 m", "Série : 4 x 25 m, départ toutes les 1:15", "Statique : 2:00"],
+                "ACEL": ["Distance : 50 m", "Série : 4 x 25 m, départ toutes les 1:15", "Statique : 2:30", "Profondeur : 20 m"],
+                "AC": ["Distance : 75 m", "Série : 4 x 50 m, départ toutes les 2:00", "Statique : 3:00"],
+                "IE": ["Série : 3 x 50 m, départ toutes les 1:45", "Statique 1:00, puis 25 m sans reprendre d'air en 30 s",
+                       "Autres épreuves : 400 m palmes, mannequin, sauvetage"],
+            }.items():
+                box = page.locator(f".niv label:text-is('{code}')")
+                box.click()
+                assert session()["niv"] == [code]
+                assert page.locator(".buts li").all_inner_texts() == goals, page.locator(".buts li").all_inner_texts()
+                assert page.locator(".buts .avis").inner_text() == safety
+                box.click()
+                assert "niv" not in session() and page.locator(".buts").count() == 0
+            page.locator(".niv label:text-is('IE')").click()
+            page.locator(".niv label:text-is('AP')").click()
+            assert page.locator(".buts h3").all_inner_texts() == ["Objectifs AP", "Objectifs IE"]
+            assert page.locator(".buts .avis").count() == 1
+            assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            shot(page, "levels-session", full_page=True)
+
+            # Printed sheet, Word file, text, template, copy
+            page.click("text=Imprimer, PDF ou Word")
+            assert "Statique : 2:00" in page.inner_text("#fiche") and safety in page.inner_text("#fiche")
+            pdf = page.pdf(prefer_css_page_size=True)
+            assert len(re.findall(rb"/Type\s*/Page\b", pdf)) == 2, "The sheet still has two pages"
+            if os.environ.get("SHOTS"):
+                Path(os.environ["SHOTS"], "levels.pdf").write_bytes(pdf)
+            with page.expect_download() as download:
+                page.click("text=Télécharger en Word")
+            with zipfile.ZipFile(download.value.path()) as word:
+                document = word.read("word/document.xml").decode()
+            ElementTree.fromstring(document)
+            assert "Objectifs AP" in document and safety in document
+            page.click("text=‹ Retour")
+            page.click("text=Copier le texte")
+            french = page.input_value("#tx")
+            assert ", niveaux AP IE, niveaux tous" in french, french
+            page.click("text=‹ Retour")
+            page.click("text=Enregistrer comme modèle")
+            assert stored(page)["modeles"][-1]["niv"] == ["IE", "AP"]
+            page.click("text=Créer une séance")
+            assert session()["niv"] == ["IE", "AP"]
+
+            # The longest provided sessions still print on two pages with a level
+            for kind in ("statique", "dynamique"):
+                page.goto(url)
+                page.click("text=Nouvelle séance")
+                page.click(f"text=Apnée {kind}")
+                page.locator(".pile button", has_text="min d'exercices").last.click()
+                page.locator(".niv label:text-is('ACEL')").click()
+                page.click("text=Imprimer, PDF ou Word")
+                pages = len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True)))
+                assert pages == 2, (kind, pages)
+            page.goto(url)
+            page.locator(".ligne > button", has_text="Levels").last.click()
+            page.click("text=‹ Retour")
+            page.locator(".ligne", has_text="Levels").last.locator("text=Modifier").click()
+
+            # During the session: closed at first, under the timer, which keeps running
+            page.click("text=Lancer cette séance")
+            assert safety in text(page)
+            page.click("text=Démarrer la séance")
+            assert page.locator("#buts").is_hidden()
+            page.click("#go")
+            page.click("button:text-is('Objectifs')")
+            assert page.locator("#buts").is_visible() and safety in page.inner_text("#buts")
+            before = page.inner_text("#temps")
+            until(page, "before => document.getElementById('temps').textContent !== before", before)
+            assert page.inner_text("#go") == "Pause" and page.locator("button:text-is('Incident')").is_visible()
+            bottom = page.locator("#buts .avis").bounding_box()
+            assert bottom["y"] + bottom["height"] <= page.locator(".bas").bounding_box()["y"], "The safety text is not hidden"
+            shot(page, "levels-live")
+            page.click("button:text-is('Objectifs')")
+            assert page.locator("#buts").is_hidden()
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+
+            # English, and a text in either language
+            page.select_option("#langue", "en")
+            page.click("text=Paste a text")
+            page.fill("#imp", french)
+            page.click("button:text-is('Add')")
+            assert (session()["niv"], session()["note"]) == (["AP", "IE"], "niveaux tous"), session()
+            shown = page.locator(".buts li").all_inner_texts()
+            assert "Series: 4 x 25 m, start every 1:15" in shown and "Other tests: 400 m with fins, mannequin, rescue" in shown, shown
+            assert "Static 1:00, then 25 m without taking a breath in 30 s" in shown and page.locator(".buts .avis").inner_text() == safety_en
+            page.click("text=Copy the text")
+            assert ", levels AP IE, niveaux tous" in page.input_value("#tx")
+            page.context.close()
+
+            # With accounts: the administrator changes the goals for everyone
+            server.kill()
+            server.wait()
+            env |= {"APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+            server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            admin, visitor = phone(), phone()
+            admin.goto(f"{url}/#code={code}")
+            admin.fill("#mdp-password", "david's password")
+            admin.click("text=Enregistrer")
+            admin.click("button:text-is('Objectifs par niveau')")
+            card = lambda code: admin.locator(".carte", has=admin.locator(f"h3:text-is('{code}')"))
+            assert safety in text(admin) and card("AP").locator("text=Revenir aux valeurs FFESSM").count() == 0
+            card("IE").locator("text=Modifier").click()
+            shot(admin, "levels-form", full_page=True)
+            admin.fill("#nv-m", "")
+            admin.click("button:text-is('Enregistrer')")
+            assert "Série : remplissez les trois champs." in text(admin)
+            admin.fill("#nv-m", "50")
+            admin.fill("#nv-stat", "x")
+            admin.click("button:text-is('Enregistrer')")
+            assert "Statique : écrivez le temps comme 1:30." in text(admin)
+            admin.fill("#nv-stat", "1:10")
+            admin.click("button:text-is('Enregistrer')")
+            card("IE").locator("text=Statique 1:10, puis 25 m").wait_for()
+            admin.click("text=Ajouter un niveau")
+            admin.fill("#nv-code", "AP")
+            admin.fill("#nv-dist", "30")
+            admin.click("button:text-is('Enregistrer')")
+            assert "Ce niveau existe déjà." in text(admin)
+            admin.fill("#nv-code", "aeel")
+            admin.click("button:text-is('Enregistrer')")
+            card("AEEL").wait_for()
+            card("AC").locator("text=Masquer pour tous").click()
+            card("AC").locator("text=Sûr ?").click()
+            card("AC").locator("text=Afficher de nouveau").wait_for()
+            shot(admin, "levels-admin", full_page=True)
+
+            # A visitor sees the changes, offline too, and cannot edit
+            ready(visitor, url, ("/api/templates",))
+            assert "Objectifs par niveau" not in text(visitor)
+            visitor.route("**/api**", lambda route: route.abort())
+            visitor.reload()
+            visitor.click("text=Coller un texte")
+            visitor.fill("#imp", "# Visitor | 12:00-13:00, dynamique, niveaux AC AEEL IE\n## Step | 5")
+            visitor.click("button:text-is('Ajouter')")
+            assert stored(visitor)["seances"][-1]["niv"] == ["AC", "AEEL", "IE"]
+            assert visitor.locator(".niv label").all_inner_texts() == ["AEL", "AP", "ACEL", "IE", "AEEL"]
+            assert visitor.locator(".buts h3").all_inner_texts() == ["Objectifs IE", "Objectifs AEEL"], "A hidden level is ignored"
+            assert "Statique 1:10, puis 25 m sans reprendre d'air en 30 s" in text(visitor)
+
+            # Provided values again, and an added level disappears
+            card("IE").locator("text=Revenir aux valeurs FFESSM").click()
+            card("IE").locator("text=Sûr ?").click()
+            card("IE").locator("text=Statique 1:00, puis 25 m").wait_for()
+            card("AEEL").locator("text=Supprimer ce niveau").click()
+            card("AEEL").locator("text=Confirmer la suppression").click()
+            card("AEEL").wait_for(state="detached")
+            card("AC").locator("text=Afficher de nouveau").click()
+            card("AC").locator("text=Masquer pour tous").wait_for()
+
+            # A public session shows its goals
+            admin.click("text=‹ Retour")
+            admin.click("text=Coller un texte")
+            admin.fill("#imp", "# Shared | 12:00-13:00, dynamique, niveaux ACEL\n## Step | 5")
+            admin.click("button:text-is('Ajouter')")
+            admin.click("text=Rendre publique")
+            admin.click("text=Visible par tous, sûr ?")
+            sent(admin)
+            visitor.unroute("**/api**")
+            ready(visitor, url, ("/api/public", "/api/templates"))
+            visitor.locator(".ligne > button", has_text="Shared").click()
+            assert "Objectifs ACEL" in text(visitor) and "Profondeur : 20 m" in text(visitor) and safety in text(visitor)
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def main():
     # Separate servers and browsers, so they run at the same time
-    with ProcessPoolExecutor(5) as pool:
-        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider), pool.submit(estimates)]:
+    with ProcessPoolExecutor(6) as pool:
+        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider), pool.submit(estimates), pool.submit(levels)]:
             job.result()
     print("OK")
 

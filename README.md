@@ -12,6 +12,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
 - **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. A setup time is added. For planning only, never a start signal.
 - **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
+- **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session and on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
 - **Optional debrief**: note what was done, skipped, changed or replaced.
 - **Print and export**: PDF or Word, to bring a paper copy to the pool.

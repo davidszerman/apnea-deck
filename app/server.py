@@ -30,6 +30,10 @@ FILES = {
 KINDS = ("seances", "biblio", "bilans", "modeles")
 # Kinds that an administrator can offer to everyone
 TEMPLATE_KINDS = ("modeles", "biblio")
+# Goals of a level and their highest value: metres, seconds, or a number of breath-holds.
+# "puis" is the distance swum right after the static breath-hold, and "puisT" its time.
+GOALS = {"dist": 1000, "n": 50, "m": 1000, "inter": 3600, "stat": 3600, "puis": 1000, "puisT": 3600, "prof": 300}
+MAX_LEVELS = 30
 MAX_BYTES, MAX_ITEMS, REVISIONS = 200_000, 3000, 20
 # Space-separated origins allowed to embed the app, for example a dashboard
 FRAME_ANCESTORS = " ".join(["'self'", *os.environ.get("APNEA_DECK_FRAME_ANCESTORS", "").split()])
@@ -104,6 +108,8 @@ CREATE TABLE IF NOT EXISTS emails(
   confirm TEXT, confirm_until INTEGER, reset TEXT, reset_until INTEGER);
 -- Templates provided by the page that the administrator has hidden
 CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);
+-- Goals of the levels that the administrator has changed or added. The others are in the page.
+CREATE TABLE IF NOT EXISTS levels(code TEXT PRIMARY KEY, content TEXT NOT NULL);
 -- Accounts linked to an identity provider: its address and its technical identifier, nothing else
 CREATE TABLE IF NOT EXISTS identities(
   account INTEGER PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE(issuer, subject));""")
@@ -601,6 +607,41 @@ def hide_template(body):
     return {"ok": True}
 
 
+def change_level(body):
+    """Store the goals of a level for everyone. Without goals, a provided level gets the values of the page back,
+    and an added one disappears."""
+    code, level = text(body, "code"), body.get("level")
+    if not re.fullmatch(r"[A-Z0-9]{2,8}", code):
+        raise ValueError
+    if level is None:
+        with write_lock, database() as db:
+            db.execute("DELETE FROM levels WHERE code=?", (code,))
+        return {"ok": True}
+    if not isinstance(level, dict):
+        raise ValueError
+    clean = {}
+    for key, highest in GOALS.items():
+        if key in level:
+            if type(level[key]) is not int or not 1 <= level[key] <= highest:
+                raise ValueError
+            clean[key] = level[key]
+    for key in ("nom", "autres"):
+        if key in level:
+            clean[key] = text(level, key)
+    # A series needs its three values, and nothing can follow a static breath-hold that does not exist
+    if len({"n", "m", "inter"} & set(clean)) in (1, 2) or "puis" in clean and "stat" not in clean \
+            or "puisT" in clean and "puis" not in clean or not set(clean) - {"nom"}:
+        raise ValueError
+    if level.get("masque") is True:
+        clean["masque"] = True
+    with write_lock, database() as db:
+        known = [row[0] for row in db.execute("SELECT code FROM levels")]
+        if code not in known and len(known) >= MAX_LEVELS:
+            raise Refused(507, "Too many levels")
+        db.execute("INSERT OR REPLACE INTO levels VALUES(?,?)", (code, json.dumps(clean, ensure_ascii=False)))
+    return {"ok": True}
+
+
 def create_admin(name):
     """Command line: create the administrator, or let them choose a new password."""
     try:
@@ -657,7 +698,8 @@ def read_public(reader, admin):
 
 
 def read_templates(reader):
-    """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid."""
+    """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid.
+    With them, the goals of the levels that the administrator has changed or added."""
     items, size = [], 0
     with database() as db:
         for kind, content in db.execute(
@@ -671,7 +713,8 @@ def read_templates(reader):
             # "enc" is the name of the instructor
             items.append({"kind": kind, "item": {k: v for k, v in json.loads(content).items() if k != "enc"}})
         hidden = [row[0] for row in db.execute("SELECT id FROM hidden_templates ORDER BY id")]
-    return {"items": items, "hidden": hidden}
+        levels = [{"code": code, **json.loads(content)} for code, content in db.execute("SELECT * FROM levels ORDER BY code")]
+    return {"items": items, "hidden": hidden, "levels": levels}
 
 
 def check_quota(db, owner, content, new):
@@ -920,6 +963,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, hide(body))
             if action == "template" and account["admin"]:
                 return self.reply(200, hide_template(body))
+            if action == "level" and account["admin"]:
+                return self.reply(200, change_level(body))
             if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate") and account["admin"]:
                 return self.reply(200, manage(action, body))
             self.reply(403, {"error": "Request refused"})
