@@ -1829,7 +1829,136 @@ Calm
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display]
+def voice():
+    url = "http://localhost:8773"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8773"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True)
+            page.goto(url)
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            def said():
+                page.clock.run_for(1000)
+                words = page.evaluate("said.splice(0)")
+                return [w for w in words if w != "-"]
+            def run(seconds):
+                page.clock.run_for(int(seconds * 1000))
+                return said()
+            def step():
+                page.locator(".bas .fort").click()
+                if page.locator(".bas .fort", has_text="sûr").count():
+                    page.locator(".bas .fort").click()
+                said()
+
+            paste(page, """# Voice | 12:00-13:00, dynamique
+## Regular | 10
+> 3 départ 1:00
+## Sign | 5
+> 2 x 25 m départ 1:00
+## Gap | 5
+> 2 x 25 m départ 1:00 écart 0:10
+## Breaths | 5
+> 2 x 0:40 inspirations 4
+## Static | 5
+> 2 x 1:00 récup 0:20""")
+            assert "voix" not in db()["seances"][-1] and not page.is_checked("#voix input"), "Off by default"
+            page.click("text=Annonces vocales")
+            assert db()["seances"][-1]["voix"] == {"departs": True, "reste": [30, 10], "derniere": True, "statique": False}
+            assert "elle ne remplace pas la surveillance" in page.inner_text("#voix")
+            page.click("text=Essayer la voix")
+            assert said() == ["fr: 30 secondes"]
+            page.evaluate("voices.shift()")
+            page.click("text=Essayer la voix")
+            assert said() == [] and "Pas de voix hors réseau" in page.inner_text("#voix"), "A voice that needs the network is not used"
+            page.evaluate("voices.unshift({ name: 'fr', lang: 'fr-FR', localService: true })")
+
+            # Copies and templates keep it, and changing the copy does not touch the original
+            page.click("text=Enregistrer comme modèle")
+            page.fill("#vx0", "20")
+            page.fill("#vx1", "")
+            assert db()["modeles"][-1]["voix"]["reste"] == [20] and db()["seances"][-1]["voix"]["reste"] == [30, 10]
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.locator(".ligne >> text=Modifier").last.click()
+
+            launch(page)
+            said()
+            page.click("#go")
+            assert said() == ["fr: Départ 1"]
+            assert run(34) == ["fr: 30 secondes"] and run(18) == ["fr: 10 secondes"]
+            assert run(7) == ["fr: Départ 2"]
+            page.click("text=Couper la voix")
+            assert run(40) == []
+            page.click("text=Remettre la voix")
+            assert run(21) == ["fr: 10 secondes", "fr: Départ 3. Dernière série"]
+            page.click("#go")
+            assert run(60) == [], "Silent while paused"
+            # The voice also works from the programme
+            page.click("#go")
+            page.click(".bas button:first-child")
+            assert run(30) == ["fr: 30 secondes"]
+            page.click("#go2")
+            # An incident silences it at once
+            page.click("text=Incident")
+            assert "-" in page.evaluate("said") and run(60) == []
+            page.click("text=Fermer")
+
+            # Waiting for the OK sign, or for the instructor: never told to go
+            step()
+            page.click("#go")
+            assert run(5) == []
+            assert run(56) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Dernière série"]
+            step()
+            page.click("#go")
+            assert said() == ["fr: Départ 1"] and run(59) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Départ 2. Dernière série"]
+            step()
+            page.click("#go")
+            assert run(41) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Récupération"], "A timed swim is not static"
+            page.click("#go")
+            assert run(3) == ["fr: Dernière série"]
+            # A static exercise, even in a dynamic session: silent during the breath-hold
+            step()
+            page.click("#go")
+            assert said() == ["fr: Départ 1"] and run(57) == []
+            assert run(3) == ["fr: Récupération"] and run(10) == ["fr: 10 secondes"]
+            page.evaluate("said.splice(0)")
+            beeps = page.evaluate("beeps")
+            assert run(9) == ["fr: Départ 2. Dernière série"] and page.evaluate("beeps") == beeps + 4, "The beeps do not change"
+            # The screen was off: what is late is not said
+            page.clock.fast_forward(70_000)
+            assert said() == []
+
+            # In a static session, unless it is asked for. Then in English
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.click("text=Enregistrer le bilan")
+            assert "muet" not in db()["bilans"][-1]
+            page.select_option("#langue", "en")
+            page.click("text=Paste a text")
+            page.fill("#imp", "# S | 12:00-13:00, static\n## Sets | 10\n> 2 x 1:00 recovery 0:20")
+            page.click("button:text-is('Add')")
+            page.click("text=Voice announcements")
+            page.click("text=Also during static breath-holds")
+            page.click("text=Starts and recoveries")
+            page.click("text=Run this session")
+            if page.locator("text=Start from now").count():
+                page.click("text=Start from now")
+            page.click("text=Start the session")
+            page.click("#go")
+            assert run(78) == ["en: 30 seconds", "en: 10 seconds", "en: 10 seconds"]
+            assert run(5) == ["en: Last set"]
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice]
 
 
 def main():
