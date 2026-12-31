@@ -203,6 +203,15 @@ def shared():
             titles = [t.split("\n")[0] for t in page.locator(".ligne").all_inner_texts()]
             assert titles == ["today", "tomorrow", "later", "missed", "undated", "other", "bad"], titles
 
+            # Close to the start time, there is no warning, and nothing in its place
+            page.locator(".ligne > button", has_text="today").first.click()
+            for start, warning in (("11:30", 0), ("18:00", 1)):
+                page.fill("#pd", start)
+                page.dispatch_event("#pd", "change")
+                assert page.locator("text=Caler le début sur maintenant").count() == warning
+                assert "false" not in page.inner_text("#app")
+            page.click("text=‹ Retour")
+
             def run(name, end):
                 page.locator(".ligne > button", has_text=name).first.click()
                 notice = page.locator("text=prévue à une autre date").count()
