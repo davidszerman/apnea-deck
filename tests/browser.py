@@ -1538,10 +1538,89 @@ def levels():
             server.wait()
 
 
+def printing():
+    """Printed sheet: the exercises on one page whenever the text can stay readable, then safety."""
+    url = "http://localhost:8771"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8771"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def sheet(name, steps, lines, language="fr", levels="", width=384):
+                """Import a session, print it, and return the number of pages, the text sizes, the place of the goals and the message."""
+                context = browser.new_context(viewport={"width": width, "height": 800}, locale=language, timezone_id="Europe/Paris", service_workers="block")
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.route("**/api**", lambda route: route.abort())
+                page.goto(url)
+                fr = language == "fr"
+                source = f"# {name} | 20:00-21:30, " + ("dynamique" if fr else "dynamic") + (f", {'niveaux' if fr else 'levels'} {levels}" if levels else "")
+                for i in range(steps):
+                    source += f"\n## Exercise number {i + 1} | 5\n! Safety {i + 1}" + "".join(f"\nInstruction {i + 1}.{j + 1}." for j in range(lines))
+                page.click("text=Coller un texte" if fr else "text=Paste a text")
+                page.fill("#imp", source)
+                page.click("button:text-is('Ajouter')" if fr else "button:text-is('Add')")
+                page.click("text=Imprimer, PDF ou Word" if fr else "text=Print, PDF or Word")
+                content = page.inner_text("#fiche")
+                for i in range(steps):
+                    for line in [f"Safety {i + 1}"] + [f"Instruction {i + 1}.{j + 1}." for j in range(lines)]:
+                        assert line in content, (name, line)
+                assert ("Pas d'hyperventilation" if fr else "No hyperventilation") in page.inner_text("#fiche .p2")
+                sizes = page.evaluate("[...document.querySelectorAll('#fiche .ex, #fiche .su')].map(t => Math.round(parseFloat(getComputedStyle(t).fontSize) * 1.5) / 2)")
+                goals = [part for part in ("p1", "p2") if page.locator(f"#fiche .{part} .bu").count()]
+                for part in goals:
+                    assert ("Jamais d'hyperventilation, jamais sans surveillance." if fr else "Never hyperventilate, never without supervision.") in page.inner_text(f"#fiche .{part} .bu")
+                message = page.locator("text=Les exercices ne tiennent pas sur une page." if fr else "text=The exercises do not fit on one page.").count()
+                assert page.evaluate("document.querySelectorAll('#fiche').length") == 1, "The measured copy is removed"
+                assert page.evaluate("document.documentElement.scrollWidth") <= width, "No sideways scrolling"
+                pdf = page.pdf(prefer_css_page_size=True)
+                with page.expect_download() as download:
+                    page.click("text=Télécharger en Word" if fr else "text=Download as Word")
+                with zipfile.ZipFile(download.value.path()) as word:
+                    document = word.read("word/document.xml").decode()
+                ElementTree.fromstring(document)
+                assert f'<w:sz w:val="{round(sizes[0] * 2)}"/>' in document, "Same text size in the Word file"
+                if goals:
+                    assert (document.index("End-of-course" if not fr else "Objectifs de fin") > document.index("w:pageBreakBefore")) == (goals == ["p2"])
+                if os.environ.get("SHOTS"):
+                    Path(os.environ["SHOTS"], f"print-{name}.pdf").write_bytes(pdf)
+                    download.value.save_as(Path(os.environ["SHOTS"], f"print-{name}.docx"))
+                context.close()
+                return len(re.findall(rb"/Type\s*/Page\b", pdf)), sizes[0], sizes[1], goals, message
+
+            # Short: large text, two pages
+            short = sheet("short", 5, 1)
+            assert short == (2, 16, 15, [], 0), short
+            # Longer: smaller text, still two pages, and the same on any screen
+            pages, size, safety, goals, message = sheet("long", 7, 4)
+            assert (pages, safety, goals, message) == (2, 15, [], 0) and 9 <= size < 16, size
+            assert sheet("long-wide", 7, 4, width=1200)[1] == size
+            # The goals stay on the first page as long as they fit there
+            pages, with_goals, _, goals, message = sheet("goals", 7, 4, levels="AP")
+            assert (pages, goals, message) == (2, ["p1"], 0) and 9 <= with_goals <= size
+            # Then they move, with their safety text, to the safety page, which stays on one page
+            for language in ("fr", "en"):
+                pages, size, _, goals, message = sheet(f"moved-{language}", 7, 6, language, "AEL AP ACEL AC IE")
+                assert (pages, goals, message) == (2, ["p2"], 0) and size >= 9, (pages, size, goals, message)
+            # Too long: one more page, smallest text, a message, and nothing removed
+            for language in ("fr", "en"):
+                long = sheet(f"too-long-{language}", 9, 9, language)
+                assert long == (3, 9, 15, [], 1), long
+            assert sheet("too-long-goals", 9, 9, levels="AP")[3:] == (["p1"], 1)
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def main():
     # Separate servers and browsers, so they run at the same time
-    with ProcessPoolExecutor(6) as pool:
-        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider), pool.submit(estimates), pool.submit(levels)]:
+    with ProcessPoolExecutor(7) as pool:
+        for job in [pool.submit(shared), pool.submit(accounts), pool.submit(mails), pool.submit(identity_provider), pool.submit(estimates), pool.submit(levels), pool.submit(printing)]:
             job.result()
     print("OK")
 

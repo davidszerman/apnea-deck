@@ -12,6 +12,11 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - A safety text is always shown with the goals and cannot be edited: “End-of-course goals, not today's programme. Never hyperventilate, never without supervision.” (#25)
 - With accounts, the administrator changes the goals for everyone, adds and hides levels, and can return to the FFESSM values. (#25)
 
+### Changed
+
+- Printed sheet and Word file: the exercises stay on one page whenever the text can be 9 points or more. The size is now measured instead of estimated, so the text is as large as possible. When level goals take too much room, they move to the safety page with their safety text. (#33)
+- If the exercises still do not fit, a message says so before printing. The table continues on another page with its column titles, no exercise is cut in two, and no instruction is removed. (#33)
+
 ## 1.6.0
 
 ### Added
