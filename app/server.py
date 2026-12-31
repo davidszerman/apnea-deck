@@ -15,6 +15,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import mailer
+
 STATIC = Path(__file__).resolve().parent / "static"
 DATABASE = Path(os.environ.get("APNEA_DECK_DATA", "/data")) / "apnea-deck.db"
 FILES = {
@@ -46,7 +48,10 @@ REGISTRATIONS_PER_HOUR = 20
 FAILURES, FAILURE_WINDOW = 5, 300
 DAY = 86400
 SESSION_DAYS, RESET_DAYS = 180, 1
+# A forgotten password link sent by e-mail is shorter than the one given by the administrator
+MAILED_RESET = 3600
 COOKIE = "apnea_deck"
+SIGN_IN = {"error": "Sign in", "accounts": True, "registration": REGISTRATION, "mail": mailer.ENABLED}
 # A phone keeps the list of public sessions, so its size is limited. The most recent come first.
 PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
 write_lock = threading.Lock()
@@ -90,6 +95,11 @@ CREATE TABLE IF NOT EXISTS accounts(
   active INTEGER NOT NULL DEFAULT 1, created TEXT NOT NULL, reset TEXT, reset_until INTEGER);
 -- Only a fingerprint of each token is stored
 CREATE TABLE IF NOT EXISTS logins(token TEXT PRIMARY KEY, account INTEGER NOT NULL, until INTEGER NOT NULL);
+-- Optional e-mail addresses. "pending" becomes "address" once the link sent to it has been opened.
+-- "confirm" and "reset" are fingerprints of the links that were sent.
+CREATE TABLE IF NOT EXISTS emails(
+  account INTEGER PRIMARY KEY, address TEXT, pending TEXT, lang TEXT NOT NULL,
+  confirm TEXT, confirm_until INTEGER, reset TEXT, reset_until INTEGER);
 -- Templates provided by the page that the administrator has hidden
 CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);""")
         if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
@@ -177,6 +187,21 @@ def text(body, field, longest=200):
     return value
 
 
+def language(body):
+    return "fr" if body.get("lang") == "fr" else "en"
+
+
+def new_address(body):
+    """The e-mail address of the request, or None."""
+    address = body.get("email")
+    if address in (None, "") or not mailer.ENABLED:
+        return None
+    address = address.strip() if isinstance(address, str) else ""
+    if len(address) > 254 or not mailer.ADDRESS.fullmatch(address):
+        raise Refused(422, "Check the e-mail address")
+    return address
+
+
 def new_name(name):
     name = name.strip().lower()
     if not re.fullmatch(r"[a-z0-9._-]{3,30}", name):
@@ -209,6 +234,30 @@ def reset_code(db, account):
     return code
 
 
+def set_pending(db, account, address, lang, code):
+    """Remember an address until its owner opens the link that contains this code."""
+    db.execute(
+        "INSERT INTO emails(account, pending, lang, confirm, confirm_until) VALUES(?,?,?,?,?) "
+        "ON CONFLICT(account) DO UPDATE SET pending=excluded.pending, lang=excluded.lang, "
+        "confirm=excluded.confirm, confirm_until=excluded.confirm_until",
+        (account, address, lang, fingerprint(code), int(time.time()) + DAY),
+    )
+
+
+def confirm_pending(db, code):
+    """Returns whether this code confirmed an address. Links sent to the previous one stop working."""
+    return bool(db.execute(
+        "UPDATE emails SET address=pending, pending=NULL, confirm=NULL, confirm_until=NULL, reset=NULL, reset_until=NULL "
+        "WHERE confirm=? AND confirm_until>?",
+        (code, int(time.time())),
+    ).rowcount)
+
+
+def may_confirm(account, address):
+    """Whether one more confirmation can be sent. Its recipient may be a stranger, so there are few."""
+    return mailer.allowed((("confirm", account), 5, DAY), (("confirm", address.lower()), 5, DAY))
+
+
 def add_account(db, name, password=None, admin=False, active=True):
     if db.execute("SELECT 1 FROM accounts WHERE name=?", (name,)).fetchone():
         raise Refused(409, "This name is taken")
@@ -225,8 +274,8 @@ def register(body):
     """Create an account. Returns its login token, or None if the administrator must activate it first."""
     if REGISTRATION == "closed":
         raise Refused(403, "Only the administrator creates accounts")
-    name, password = new_name(text(body, "name")), new_password(body)
-    now = time.monotonic()
+    name, address, password = new_name(text(body, "name")), new_address(body), new_password(body)
+    now, code = time.monotonic(), secrets.token_urlsafe(24)
     with write_lock, database() as db:
         # Until the administrator exists, nobody can take their name
         if not db.execute("SELECT 1 FROM accounts WHERE admin=1").fetchone():
@@ -237,7 +286,18 @@ def register(body):
         active = REGISTRATION == "open"
         account = add_account(db, name, password, active=active)
         registrations.append(now)
-        return log_in(db, account) if active else None
+        if address:
+            set_pending(db, account, address, language(body), code)
+        token = log_in(db, account) if active else None
+        administrators = db.execute(
+            "SELECT e.address, e.lang FROM emails e JOIN accounts a ON a.n=e.account WHERE a.admin=1 AND e.address IS NOT NULL"
+        ).fetchall()
+    if address and may_confirm(account, address):
+        mailer.send("ready" if active else "waiting", language(body), address, name, "#mail=" + code)
+    if mailer.ENABLED and not active:
+        for administrator, lang in administrators:
+            mailer.send("request", lang, administrator, name)
+    return token
 
 
 def login(body):
@@ -258,14 +318,19 @@ def login(body):
 def set_password(db, account, password):
     """Other devices are signed out."""
     db.execute("UPDATE accounts SET password=?, reset=NULL, reset_until=NULL WHERE n=?", (password, account))
+    db.execute("UPDATE emails SET reset=NULL, reset_until=NULL WHERE account=?", (account,))
     db.execute("DELETE FROM logins WHERE account=?", (account,))
     return log_in(db, account)
 
 
-def change_password(account, body):
+def check_current(account, body):
     with database() as db:
         stored = db.execute("SELECT password FROM accounts WHERE n=?", (account["id"],)).fetchone()[0]
     check_password(account["name"], text(body, "current"), stored)
+
+
+def change_password(account, body):
+    check_current(account, body)
     password = new_password(body)
     with write_lock, database() as db:
         return set_password(db, account["id"], password)
@@ -273,21 +338,113 @@ def change_password(account, body):
 
 def reset_password(body):
     code = fingerprint(text(body, "code"))
-    query = "SELECT n FROM accounts WHERE reset=? AND reset_until>?"
+    # Given by the administrator, or sent by e-mail
+    query = (
+        "SELECT n FROM accounts WHERE reset=:code AND reset_until>:now UNION "
+        "SELECT a.n FROM accounts a JOIN emails e ON e.account=a.n "
+        "WHERE e.reset=:code AND e.reset_until>:now AND a.active=1 AND a.admin=0"
+    )
     with database() as db:
-        if not db.execute(query, (code, int(time.time()))).fetchone():
+        if not db.execute(query, {"code": code, "now": int(time.time())}).fetchone():
             raise Refused(403, "This link is no longer valid")
     password = new_password(body)
     with write_lock, database() as db:
-        account = db.execute(query, (code, int(time.time()))).fetchone()
+        account = db.execute(query, {"code": code, "now": int(time.time())}).fetchone()
         if not account:
             raise Refused(403, "This link is no longer valid")
+        # The link of a new account was only sent to its address
+        confirm_pending(db, code)
         return set_password(db, account[0], password)
+
+
+def forgotten(body):
+    """Send a password link, if this account can have one. The request has already been answered."""
+    name, code = text(body, "name").strip().lower(), secrets.token_urlsafe(24)
+    with write_lock, database() as db:
+        found = db.execute(
+            "SELECT a.n, e.address FROM accounts a JOIN emails e ON e.account=a.n "
+            "WHERE a.name=? AND a.active=1 AND a.admin=0 AND e.address IS NOT NULL",
+            (name,),
+        ).fetchone()
+        # Past the limit, the last link that was sent keeps working
+        if not found or not mailer.allowed((("forgotten", found[0]), 5, 3600), (("forgotten", found[1].lower()), 10, 3600)):
+            return
+        db.execute(
+            "UPDATE emails SET reset=?, reset_until=? WHERE account=?",
+            (fingerprint(code), int(time.time()) + MAILED_RESET, found[0]),
+        )
+    mailer.send("forgotten", language(body), found[1], name, "#code=" + code)
+
+
+def confirm_address(body):
+    with write_lock, database() as db:
+        if not confirm_pending(db, fingerprint(text(body, "code"))):
+            raise Refused(403, "This link is no longer valid")
+    return {"ok": True}
+
+
+def read_address(account):
+    with database() as db:
+        row = db.execute("SELECT address, pending FROM emails WHERE account=?", (account["id"],)).fetchone()
+    result = {"enabled": mailer.ENABLED, "address": row and row[0], "pending": row and row[1]}
+    return {**result, "failed": mailer.failed} if account["admin"] else result
+
+
+def change_address(account, body):
+    """Add or replace the address of the account. An empty one deletes it."""
+    if body.get("email") == "":
+        with write_lock, database() as db:
+            db.execute("DELETE FROM emails WHERE account=?", (account["id"],))
+        return {"ok": True}
+    address = new_address(body)
+    if not address:
+        raise Refused(422, "Check the e-mail address")
+    check_current(account, body)
+    return send_confirmation(account, address, body)
+
+
+def send_again(account, body):
+    pending = read_address(account)["pending"]
+    if not pending or not mailer.ENABLED:
+        raise Refused(404, "No address to confirm")
+    return send_confirmation(account, pending, body)
+
+
+def send_confirmation(account, address, body):
+    if not may_confirm(account["id"], address):
+        raise Refused(429, "Too many attempts")
+    code = secrets.token_urlsafe(24)
+    with write_lock, database() as db:
+        set_pending(db, account["id"], address, language(body), code)
+    mailer.send("address", language(body), address, account["name"], "#mail=" + code)
+    return {"ok": True}
+
+
+def send_test(account, body):
+    """Sent while the administrator waits, to tell them whether the settings work."""
+    address = read_address(account)["address"]
+    if not address or not mailer.ENABLED:
+        raise Refused(404, "No confirmed address")
+    try:
+        mailer.deliver("test", language(body), address)
+    except Exception as error:
+        print("E-mail not sent:", type(error).__name__, file=sys.stderr, flush=True)
+        raise Refused(502, "The e-mail was not sent") from None
+    return {"ok": True, "address": address}
 
 
 def manage(action, body):
     """What the administrator can do with the other accounts."""
-    name = new_name(text(body, "name"))
+    name, address = new_name(text(body, "name")), new_address(body) if action == "create" else None
+    if action == "create" and address:
+        with write_lock, database() as db:
+            account = add_account(db, name)
+            code = reset_code(db, account)
+            # Choosing a password through this link also confirms the address
+            set_pending(db, account, address, language(body), code)
+        mailer.send("invited", language(body), address, name, "#code=" + code)
+        # Not given to the administrator: only the owner of the address must be able to confirm it
+        return {"sent": address}
     with write_lock, database() as db:
         if action == "create":
             return {"code": reset_code(db, add_account(db, name))}
@@ -299,10 +456,18 @@ def manage(action, body):
             return {"code": reset_code(db, account[0])}
         if action == "activate":
             db.execute("UPDATE accounts SET active=1 WHERE n=?", (account[0],))
+            email = db.execute("SELECT address, lang FROM emails WHERE account=?", (account[0],)).fetchone()
         else:
             # Never activated, so it holds no data
             db.execute("DELETE FROM accounts WHERE n=?", (account[0],))
+            db.execute("DELETE FROM emails WHERE account=?", (account[0],))
+            return {"ok": True}
+    if not mailer.ENABLED:
         return {"ok": True}
+    told = bool(email and email[0])
+    if told:
+        mailer.send("activated", email[1], email[0], name)
+    return {"ok": True, "told": told}
 
 
 def hide(body):
@@ -506,8 +671,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(200, read_all(SHARED))
         account = self.account()
         if not account:
-            return self.reply(401, {"error": "Sign in", "accounts": True, "registration": REGISTRATION})
-        self.reply(200, {**read_all(account["id"]), "account": account})
+            return self.reply(401, SIGN_IN)
+        # Without a mail server, an address that is already stored can still be deleted
+        email = read_address(account)
+        mail = bool(email["enabled"] or email["address"] or email["pending"])
+        self.reply(200, {**read_all(account["id"]), "account": {**account, "mail": mail}})
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -529,8 +697,17 @@ class Handler(BaseHTTPRequestHandler):
                 if not account or not account["admin"]:
                     return self.reply(403, {"error": "Request refused"})
                 with database() as db:
-                    rows = db.execute("SELECT name, admin, active FROM accounts ORDER BY active, name").fetchall()
-                return self.reply(200, [{"name": n, "admin": bool(a), "active": bool(v)} for n, a, v in rows])
+                    rows = db.execute(
+                        "SELECT a.name, a.admin, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL "
+                        "FROM accounts a LEFT JOIN emails e ON e.account=a.n ORDER BY a.active, a.name"
+                    ).fetchall()
+                return self.reply(200, [
+                    {"name": n, "admin": bool(a), "active": bool(v), "email": e, "confirmed": bool(c)}
+                    for n, a, v, e, c in rows
+                ])
+            if path == "/api/email" and ACCOUNTS:
+                account = self.account()
+                return self.reply(200, read_address(account)) if account else self.reply(401, SIGN_IN)
             if path in FILES:
                 name, content_type = FILES[path]
                 return self.reply(200, (STATIC / name).read_bytes(), content_type)
@@ -572,13 +749,21 @@ class Handler(BaseHTTPRequestHandler):
                 if not token:
                     return self.reply(202, {"ok": True, "active": False})
                 return self.reply(200, {"ok": True}, cookie=self.cookie(token))
+            if action == "forgot" and mailer.ENABLED:
+                text(body, "name")
+                # The same answer, at the same time, whether the account exists or not
+                self.reply(200, {"ok": True})
+                self.wfile.flush()
+                return self.after(forgotten, body)
+            if action == "confirm":
+                return self.reply(200, confirm_address(body))
             account = self.account()
             if action == "logout":
                 with write_lock, database() as db:
                     db.execute("DELETE FROM logins WHERE token=?", (fingerprint(self.token()),))
                 return self.reply(200, {"ok": True}, cookie=self.cookie(""))
             if not account:
-                return self.reply(401, {"error": "Sign in", "accounts": True, "registration": REGISTRATION})
+                return self.reply(401, SIGN_IN)
             if action == "renew":
                 with write_lock, database() as db:
                     db.execute(
@@ -588,6 +773,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"ok": True}, cookie=self.cookie(self.token()))
             if action == "password":
                 return self.reply(200, {"ok": True}, cookie=self.cookie(change_password(account, body)))
+            if action == "email":
+                return self.reply(200, change_address(account, body))
+            if action == "resend":
+                return self.reply(200, send_again(account, body))
+            if action == "testmail" and account["admin"]:
+                return self.reply(200, send_test(account, body))
             if action == "hide" and account["admin"]:
                 return self.reply(200, hide(body))
             if action == "template" and account["admin"]:
@@ -602,6 +793,13 @@ class Handler(BaseHTTPRequestHandler):
         except Exception as error:
             self.fail(error)
 
+    def after(self, work, body):
+        """Finish a request that has already been answered."""
+        try:
+            work(body)
+        except Exception as error:
+            print(type(error).__name__, file=sys.stderr, flush=True)
+
     def do_PUT(self):
         body = self.read_body()
         if body is None:
@@ -615,7 +813,7 @@ class Handler(BaseHTTPRequestHandler):
             if ACCOUNTS:
                 account = self.account()
                 if not account:
-                    return self.reply(401, {"error": "Sign in", "accounts": True, "registration": REGISTRATION})
+                    return self.reply(401, SIGN_IN)
                 owner = account["id"]
             # The phone says whose data it is sending: it must never land in another account
             if self.headers.get("X-Apnea-Deck-Account", "") != (str(owner) if ACCOUNTS else ""):
@@ -649,6 +847,8 @@ if __name__ == "__main__":
         sys.exit("APNEA_DECK_ACCOUNTS must be 1 or 0.")
     if REGISTRATION not in ("open", "approval", "closed"):
         sys.exit("APNEA_DECK_REGISTRATION must be open, approval or closed.")
+    if mailer.check_settings(ACCOUNTS):
+        sys.exit(mailer.check_settings(ACCOUNTS))
     if sys.argv[1:]:
         if len(sys.argv) != 3 or sys.argv[1] != "admin":
             sys.exit("Usage: server.py [admin NAME]")
@@ -661,4 +861,5 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("APNEA_DECK_PORT", "8000"))), Handler)
     server.daemon_threads = True
     print("Apnea Deck is listening on port", server.server_port, flush=True)
+    mailer.start()
     server.serve_forever()
