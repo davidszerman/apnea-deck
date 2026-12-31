@@ -22,6 +22,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - The timer keeps running, with its beeps, while “Programme” is open. It stays visible at the top, next to “Incident”. (#27)
 - If the page reloads during a session, the timer comes back paused where it was, with a new warning: “Timer interrupted, now paused. Check where the group is before starting it again.” Before, it started again from the beginning. (#27)
+- Printed sheet and Word file: the exercises stay on one page whenever the text can be 9 points or more. The size is now measured instead of estimated, so the text is as large as possible. When level goals take too much room, they move to the safety page with their safety text. (#33)
+- If the exercises still do not fit, a message says so before printing. The table continues on another page with its column titles, no exercise is cut in two, and no instruction is removed. (#33)
 
 ### Before updating
 

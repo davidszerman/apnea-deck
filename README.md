@@ -18,7 +18,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session and on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
 - **Optional debrief**: note what was done, skipped, changed or replaced.
-- **Print and export**: PDF or Word, to bring a paper copy to the pool.
+- **Print and export**: PDF or Word, to bring a paper copy to the pool. The exercises are kept on one page when possible, followed by a safety page.
 - **Duplicate** an existing session to prepare the next one.
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
 - **Optional OIDC sign-in**: with accounts, use an identity provider such as Authentik in addition to passwords.
