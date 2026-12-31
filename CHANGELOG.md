@@ -12,6 +12,9 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - `APNEA_DECK_OIDC_*` settings. The app does not start if they are incomplete, but it starts when the provider is down. (#6)
 - The administrator can deactivate an account and reactivate it later, with or without OIDC. Nothing is erased, its devices are signed out, and its public sessions stay visible. (#6)
 - `APNEA_DECK_URL` and `APNEA_DECK_SMTP_*` settings. The app does not start if they are incomplete. (#13)
+- “Distances (dynamic)” timer: one distance for each breath-hold, with starts at a fixed interval or after a number of breaths. (#18)
+- Recoveries can be a number of breaths instead of a time, except with alternating buddies. The next breath-hold then starts only when the instructor taps “Start”. (#18)
+- Two safety reminders: start only after the previous diver's OK sign, with distances, and never hyperventilate, wherever breaths are counted. (#18)
 
 ### Changed
 
@@ -23,6 +26,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - Back up the `data` folder: two tables and a column are added to the database at the first start.
 - Going back to an earlier version shows deactivated accounts as waiting for activation. Do not tap “Refuse” there: it would delete the account.
+- An older version of the app cannot open a session that uses the new timers. Reload the page on every phone before using them. (#18)
 
 ## 1.5.1
 

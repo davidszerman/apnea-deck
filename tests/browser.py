@@ -377,6 +377,171 @@ def shared():
             assert page.evaluate("document.documentElement.scrollWidth") <= 320
             context.close()
 
+            # Distances, and recoveries in counted breaths
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris", service_workers="block")
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api**", lambda route: route.abort())
+            page.clock.install(time=f"{day(0)}T11:00:00Z")
+            page.goto(URL)
+            lines = {
+                "Fixed": ("> 4 x 25 50 50 75 m départ 0:10 0:20 0:30", {"t": "distances", "n": 4, "dists": [25, 50, 50, 75], "inter": [10, 20, 30]}),
+                "Counted": ("> 3 x 25 m inspirations 6 1", {"t": "distances", "n": 3, "dists": [25], "insp": [6, 1]}),
+                "Still": ("> 3 x 0:10 inspirations 6 5 signal 0:15", {"t": "inspirations", "n": 3, "durs": [10], "insp": [6, 5], "sig": 15}),
+                "Alone": ("> 1 x 40 m", {"t": "distances", "n": 1, "dists": [40], "inter": []}),
+            }
+            source = "# New timers | 12:00-13:00, dynamique\n" + "\n".join(f"## {name} | 9\n{line}" for name, (line, _) in lines.items())
+            page.click("text=Coller un texte")
+            page.fill("#imp", source)
+            page.click("button:text-is('Ajouter')")
+            assert timers() == {name: timer for name, (_, timer) in lines.items()}, timers()
+            page.click("text=Copier le texte")
+            assert page.input_value("#tx").split("\n", 1)[1] == source.split("\n", 1)[1]
+            page.click("text=‹ Retour")
+            page.click("text=Imprimer, PDF ou Word")
+            sheet = page.inner_text("#fiche")
+            for summary in ("4 x 25 / 50 / 50 / 75 m, départs après 0:10 / 0:20 / 0:30", "3 x 25 m, inspirations 6 / 1", "3 x 0:10, inspirations 6 / 5, signal"):
+                assert summary in sheet, sheet
+            page.click("text=‹ Retour")
+            for name in lines:
+                edit(name)
+                save()
+            assert timers() == {name: timer for name, (_, timer) in lines.items()}, "Saving without changes keeps the same timers"
+
+            advice = page.locator("text=Respiration calme. Jamais d'hyperventilation.")
+            edit("Fixed")
+            assert names() == ["Apnée 1", "Départ 2 après", "Apnée 2", "Départ 3 après", "Apnée 3", "Départ 4 après", "Apnée 4"]
+            assert not advice.is_visible()
+            page.fill("[aria-label='Apnée 1'] input", "35")
+            page.click("[aria-label='Diminuer : Apnée 1']")
+            page.click("[aria-label='Diminuer : Apnée 1']")
+            page.fill("[aria-label='Apnée 2'] input", "35")
+            page.click("[aria-label='Augmenter : Apnée 2']")
+            page.click("[aria-label='Augmenter : Apnée 3']")
+            assert values()[::2] == ["25", "50", "75", "75"], values()
+            page.fill("[aria-label='Apnée 4'] input", "501")
+            save()
+            assert "Indiquez une distance entre 1 et 500 m." in page.inner_text("#app")
+            page.fill("[aria-label='Apnée 4'] input", "35")
+            page.select_option("#en", "insp")
+            assert advice.is_visible() and boxes() == [False, True] and values()[0] == "6"
+            page.fill("[aria-label='Inspirations comptées'] input", "11")
+            save()
+            assert "inspirations entre 1 et 10" in page.inner_text("#app")
+            page.fill("[aria-label='Inspirations comptées'] input", "10")
+            page.click("[aria-label='Augmenter : Inspirations comptées']")
+            assert values()[0] == "10", "The button stops at 10 breaths"
+            for count in (1, 2, 8, 50):
+                page.fill("#n", str(count))
+                assert len(names()) == (1 if count == 1 else count + 1), count
+            assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            page.fill("#n", "4")
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/distances.png")
+            save()
+            assert timers()["Fixed"] == {"t": "distances", "n": 4, "dists": [25, 50, 75, 35], "insp": [10]}
+            edit("Still")
+            page.select_option("#ty", "binomes")
+            assert not page.locator("#en").is_visible() and not advice.is_visible(), "Alternating buddies: time only"
+            page.click("text=‹ Retour")
+
+            # The timers themselves
+            page.click("text=‹ Retour")
+            page.click("text=Coller un texte")
+            page.fill("#imp", source.replace("New timers", "Run"))
+            page.click("button:text-is('Ajouter')")
+            page.click("text=Lancer cette séance")
+            page.clock.pause_at(f"{day(0)}T12:00:00Z")
+            page.click("text=Démarrer la séance")
+            wait = lambda seconds: page.clock.run_for(round(seconds * 1000))
+            shows = lambda: tuple(page.inner_text(i) for i in ("#phase", "#temps", "#suite", "#go"))
+            following = lambda: page.click("text=Étape suivante")
+            order = page.locator("text=Ne partir qu'après le signe OK du précédent, même si le chrono sonne.")
+
+            # Not on a whole second: the screen is redrawn every 150 ms
+            assert order.count() == 1 and advice.count() == 0
+            page.click("#go")
+            wait(4.3)
+            assert shows() == ("Apnée, 25 m · 1 sur 4\nProchain départ dans", "0:06", "Ensuite : départ 2, 50 m", "Pause"), shows()
+            wait(7)
+            assert shows()[:2] == ("Apnée, 50 m · 2 sur 4\nProchain départ dans", "0:19"), shows()
+            wait(20)
+            assert shows()[:2] == ("Apnée, 50 m · 3 sur 4\nProchain départ dans", "0:29"), "Each interval has its own duration"
+            page.click("#go")
+            wait(60)
+            assert shows()[1] == "0:29", "Paused"
+            page.click("#go")
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/fixed.png")
+            wait(34)
+            assert shows() == ("Apnée, 75 m · 4 sur 4", "0:05", "Dernière phase", "Arrêter"), shows()
+            page.click("#go")
+            assert shows()[0] == "Séries terminées"
+            following()
+
+            assert order.count() == advice.count() == 1
+            page.click("#go")
+            page.click("#go")
+            assert "1 sur 3" in shows()[0], "A double tap does not skip a breath-hold"
+            wait(600.3)
+            assert shows() == ("Apnée, 25 m · 1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
+            page.click("#saut")
+            wait(60)
+            assert shows()[1] == "10:00" and shows()[3] == "Démarrer", "Paused"
+            page.click("#go")
+            page.click("#go")
+            wait(3.3)
+            assert shows() == ("Apnée, 25 m · 2 sur 3", "0:03", "1 inspiration, puis départ", "Départ"), shows()
+            page.click("#go")
+            wait(3.3)
+            assert shows() == ("Apnée, 25 m · 3 sur 3", "0:03", "Dernière phase", "Arrêter"), shows()
+            page.click("text=Incident")
+            page.click("text=Fermer")
+            wait(30)
+            assert shows()[1] == "0:03", "An incident stops the timer"
+            following()
+
+            assert order.count() == 0 and advice.count() == 1
+            page.click("#go")
+            wait(2.3)
+            assert shows() == ("Apnée · 1 sur 3", "0:08", "Ensuite : récupération, 6 inspirations", "Pause"), shows()
+            wait(608)
+            assert shows() == ("Récupération · 1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
+            assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/breaths.png")
+            page.click("#go")
+            wait(12.3)
+            assert shows()[:3] == ("Récupération · 2 sur 3", "0:02", "5 inspirations, puis départ"), shows()
+            page.click("#go")
+            wait(11)
+            assert shows()[0] == "Séries terminées"
+
+            # English, and texts that must be refused
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+            page.select_option("#langue", "en")
+            page.click("text=Paste a text")
+            for bad in ("2 x 0 m starts 1:00", "2 x 501 m starts 1:00", "2 x 25 m", "2 x 25 m breaths 11", "2 x 25 m breaths 0", "2 x 1:00 breaths", "2 x 1:00 breaths 6 buddies", "2 x 25 m starts abc"):
+                page.fill("#imp", f"# Bad | 20:00-21:00\n## Step | 5\n> {bad}")
+                page.click("button:text-is('Add')")
+                assert "Timer not understood" in page.inner_text("#app"), bad
+            page.fill("#imp", "# English | 20:00-21:00\n## Fixed | 9\n> 4 x 25 50 50 75 m starts 0:10 0:20 0:30\n## Counted | 9\n> 3 x 25 m breaths 6 1\n## Still | 9\n> 3 x 0:10 breaths 6 5 signal 0:15\n## Alone | 9\n> 1 x 40 m")
+            english = page.input_value("#imp")
+            page.click("button:text-is('Add')")
+            page.click("text=Copy the text")
+            assert page.input_value("#tx").split("\n", 1)[1] == english.split("\n", 1)[1]
+            page.click("text=‹ Back")
+            page.locator(".carte", has_text="Counted").locator("text=Edit").click()
+            assert page.locator("text=Calm breathing. Never hyperventilate.").is_visible() and "Breaths 1" in names()
+            page.click("text=‹ Back")
+            page.click("text=Run this session")
+            page.click("text=Start the session")
+            assert page.locator("text=Start only after the previous diver's OK sign, even if the timer beeps.").count() == 1
+            context.close()
+
             # A session opened before the server has answered: changes are sent without going back to the home page
             context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
             page = context.new_page()
@@ -561,7 +726,9 @@ def accounts():
                 const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
                 const good = {id: "x", titre: "<img src=x onerror=alert(1)>", public: true, debut: "20:00", fin: "21:00"};
                 const step = ch => ({nom: "Step", cat: "Statique", min: 5, lignes: ["! Watch"], ch});
-                for (const item of [{...good, ex: [step(null)]}, {id: "y", public: true}, {...good, id: "z", ex: [step({t: "departs", n: 1e9, dur: 1})]}])
+                for (const item of [{...good, ex: [step(null), step({t: "distances", n: 2, dists: [25], insp: [6]}), step({t: "inspirations", n: 2, durs: [60], insp: [6]})]}, {id: "y", public: true}, {...good, id: "z", ex: [step({t: "departs", n: 1e9, dur: 1})]},
+                    {...good, id: "z2", ex: [step({t: "distances", n: 2, dists: ["<b>"], inter: [60]})]}, {...good, id: "z3", ex: [step({t: "distances", n: 2, dists: [25]})]},
+                    {...good, id: "z4", ex: [step({t: "inspirations", n: 2, durs: [60], insp: [99]})]}])
                     await fetch("/api/seances/" + item.id, {method: "PUT", body: JSON.stringify(item),
                         headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": account}});
             }""")
@@ -576,7 +743,7 @@ def accounts():
             visitor.wait_for_selector("#live")
             bob.evaluate("""async () => {
                 const account = String(JSON.parse(localStorage.getItem("bassin-2")).compte.id);
-                for (const id of ["y", "z"])
+                for (const id of ["y", "z", "z2", "z3", "z4"])
                     await fetch("/api/seances/" + id, {method: "DELETE", headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": account}});
             }""")
 
