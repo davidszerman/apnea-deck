@@ -1,0 +1,14 @@
+services:
+  apnea-deck:
+    image: ghcr.io/davidszerman/apnea-deck:latest
+    container_name: apnea-deck
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      # Create this folder first and give it to user 1000 (see README)
+      - ./data:/data
