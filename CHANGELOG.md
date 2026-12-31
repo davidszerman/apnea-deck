@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.6.0
+
 ### Added
 
 - Optional account e-mails through an existing SMTP server, off by default: account created, account activated, forgotten password, and a notice to the administrator when an account is waiting. A test button is in “Manage accounts”. (#13)
@@ -31,7 +33,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - Back up the `data` folder: two tables and a column are added to the database at the first start.
 - Going back to an earlier version shows deactivated accounts as waiting for activation. Do not tap “Refuse” there: it would delete the account.
-- An older version of the app cannot open a session that uses the new timers. Reload the page on every phone before using them. (#18)
+- An older version of the app cannot open a session that uses the new timers. Reload the page on every phone before using them. With an exercise that has a gap between divers, it shows the OK sign reminder instead of the new one. (#18, #22)
 
 ## 1.5.1
 
