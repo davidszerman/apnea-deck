@@ -2181,7 +2181,186 @@ def earlier_versions():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice, cycles, earlier_versions]
+def export_import():
+    url = "http://localhost:8776"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8776", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "secretname"], env=env, capture_output=True, text=True, check=True).stdout.split("#code=")[1].strip()
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(**options):
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", **options).new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+            KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
+            db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            kept = lambda page: {kind: db(page)[kind] for kind in KINDS}
+            home = lambda page: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            def export(page):
+                home(page)
+                page.click("button:text-is('Mes données')")
+                with page.expect_download() as download:
+                    page.click("text=Exporter mes données")
+                assert re.fullmatch(r"apnea-deck-\d{4}-\d\d-\d\d\.json", download.value.suggested_filename)
+                return Path(download.value.path()).read_text()
+            def choose(page, content):
+                home(page)
+                page.click("button:text-is('Mes données')")
+                page.set_input_files("#fic", {"name": "x.json", "mimeType": "application/json", "buffer": content.encode() if isinstance(content, str) else content})
+                until(page, "() => document.querySelector('[role=status] p')")
+                return page.locator("[role=status] p").first.inner_text()
+            def erase(page):
+                page.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2'));
+                    for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+
+            a = phone()
+            a.goto(url + "/#code=" + code)
+            a.fill("input[type=password]", "a long password")
+            a.click("button[type=submit]")
+            a.wait_for_selector("#accueil")
+            paste(a, """# Sent | 2031-05-06, 12:00-13:00, dynamique, 8 participants, 2 lignes d'eau, 25 m en 0:30, encadrant : Test
+## Sets | 10
+Calm
+! Never alone
+> 4 x 25 50 25 25 m inspirations 4 5 6 écart 0:20
+## Static | 10
+> 3 x 1:00 1:10 1:20 récup 0:30 binômes signal 0:15""")
+            a.click("text=Annonces vocales")
+            a.click("text=Rendre publique")
+            a.click("text=Visible par tous, sûr ?")
+            a.click("text=Enregistrer comme modèle")
+            home(a)
+            a.click("text=Voir et définir mes exercices")
+            a.click("text=+ Nouvel exercice type")
+            a.fill("#nm", "Mine")
+            a.click("text=Enregistrer")
+            home(a)
+            a.click("text=Nouveau cycle")
+            a.fill("#cb", "Goal")
+            a.click("text=Ajouter une séance")
+            a.click(".pile button:has-text('Sent')")
+            home(a)
+            a.locator(".ligne > button", has_text="Sent").click()
+            if a.locator("text=Caler le début").count():
+                a.click("text=Caler le début")
+            a.click("text=Démarrer la séance")
+            a.click(".bas button:first-child")
+            a.click("text=Retour à la séance")
+            a.click("text=Fin")
+            a.click("text=Sûr ?")
+            a.select_option("select >> nth=0", "modifie")
+            a.fill("#rem", "Good")
+            a.click("text=Enregistrer le bilan")
+            sent(a)
+            full = kept(a)
+            assert all(len(items) == 1 for items in full.values())
+            content = export(a)
+            data = json.loads(content)
+            assert data["app"] == "apnea-deck" and data["format"] == 1 and set(data) == {"app", "format", "date", *KINDS}
+            assert "secretname" not in content and "password" not in content and "public" not in data["seances"][0]
+
+            # The same file changes nothing
+            assert choose(a, content) == "0 nouveaux, 5 identiques, 0 ajoutés en copie"
+            assert "Rien n'est écrasé." in a.inner_text("[role=status]") and not a.locator("[role=status] button").count()
+
+            # Everything erased, also on the server, then brought back
+            erase(a)
+            ready(a, url)
+            sent(a)
+            assert choose(a, content) == "5 nouveaux, 0 identiques, 0 ajoutés en copie"
+            assert kept(a)["seances"] == [], "Nothing before the confirmation"
+            a.click("text=Importer >> nth=-1")
+            sent(a)
+            ready(a, url)
+            sent(a)
+            back = kept(a)
+            assert back["seances"][0].pop("public", None) is None
+            full["seances"][0].pop("public")
+            def bare(x):
+                if isinstance(x, dict):
+                    return {k: bare(v) for k, v in x.items() if k != "id" and v not in (0, False, [], "")}
+                return [bare(v) for v in x] if isinstance(x, list) else x
+            assert bare(back) == bare(full), (bare(back), bare(full))
+            assert all(back[kind][0]["id"] == full[kind][0]["id"] for kind in KINDS)
+
+            # What differs arrives as a copy, once
+            a.locator(".ligne >> text=Modifier").first.click()
+            a.fill("#ti", "Changed here")
+            sent(a)
+            assert choose(a, content) == "0 nouveaux, 4 identiques, 1 ajoutés en copie"
+            a.click("text=Importer >> nth=-1")
+            sent(a)
+            assert [s["titre"] for s in db(a)["seances"]] == ["Changed here", "Sent (importée)"]
+            assert choose(a, content) == "0 nouveaux, 5 identiques, 0 ajoutés en copie", "Copies are recognised"
+
+            # Files that are refused, as a whole
+            broken = lambda f: (lambda d: (f(d), json.dumps(d))[1])(json.loads(content))
+            before = kept(a)
+            foreign = "Ce fichier ne vient pas d'Apnea Deck ou est abîmé."
+            for bad in ("", "{", "null", "[]", "{}", b"\xff\x00", content[:-9], broken(lambda d: d.update(app="other")), broken(lambda d: d.update(seances="x")),
+                        broken(lambda d: d["seances"].append({"id": "b"})), broken(lambda d: d["seances"][0].update(id="../x")), broken(lambda d: d["seances"][0]["ex"][0].update(min="<b>")),
+                        broken(lambda d: d["cycles"][0].update(seances=[{"s": {}}])), broken(lambda d: d["bilans"][0].update(t0="x")), broken(lambda d: d["seances"][0].update(niv=["<b>"]))):
+                assert choose(a, bad) == foreign, bad
+            assert "plus récente" in choose(a, broken(lambda d: d.update(format=2)))
+            many = broken(lambda d: d.update(seances=[{**d["seances"][0], "id": f"m{i}"} for i in range(3100)]))
+            assert choose(a, many).startswith("3100 nouveaux")
+            a.click("text=Importer >> nth=-1")
+            assert "Trop de données" in a.inner_text("[role=status]")
+            assert kept(a) == before
+            # Hostile text stays text
+            hostile = broken(lambda d: (d["seances"][0].update(id="evil", titre="<img src=x onerror=alert(1)>", public=True), d["biblio"][0].update(id="evil", commun=True)))
+            choose(a, hostile)
+            a.click("text=Importer >> nth=-1")
+            sent(a)
+            evil = [s for s in db(a)["seances"] if s["id"] == "evil"][0]
+            assert "public" not in evil and not a.locator("img").count() and not any("commun" in e for e in db(a)["biblio"])
+
+            # From a phone without an account and without a network, in English, then to an account
+            b = phone()
+            ready(b, url)
+            b.context.set_offline(True)
+            assert choose(b, content).startswith("5 nouveaux")
+            b.click("text=Importer >> nth=-1")
+            b.wait_for_selector("#accueil")
+            assert [len(items) for items in kept(b).values()] == [1, 1, 1, 1, 1]
+            b.context.set_offline(False)
+            ready(b, url)
+            b.click("text=Créer un compte")
+            b.fill("#nom", "bob")
+            b.fill("input[type=password]", "a long password")
+            b.click("button[type=submit]")
+            b.wait_for_selector("#accueil")
+            sent(b)
+            assert [len(items) for items in kept(b).values()] == [1, 1, 1, 1, 1] and db(b)["compte"]["name"] == "bob"
+
+            # Imported offline while another phone had changed the same session: both are kept
+            c = phone()
+            ready(c, url)
+            assert choose(c, content).startswith("5 nouveaux")
+            c.click("text=Importer >> nth=-1")
+            b.locator(".ligne >> text=Modifier").first.click()
+            b.fill("#ti", "Changed by b")
+            sent(b)
+            c.click("text=Se connecter")
+            c.fill("#nom", "bob")
+            c.fill("input[type=password]", "a long password")
+            c.click("button[type=submit]")
+            c.wait_for_selector("#accueil")
+            sent(c)
+            assert sorted(s["titre"] for s in db(c)["seances"]) == ["Changed by b", "Sent (importée)"], db(c)["seances"]
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, running_timer, dark_display, voice, cycles, earlier_versions, export_import]
 
 
 def main():
