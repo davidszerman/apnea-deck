@@ -272,6 +272,110 @@ def shared():
                 page.screenshot(path=os.environ["SHOTS"] + "/edit.png")
             context.close()
 
+            # One field per breath-hold and per recovery
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
+            page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.route("**/api**", lambda route: route.abort())
+            page.goto(URL)
+            page.click("text=Coller un texte")
+            page.fill("#imp", "\n".join((
+                "# Series | 20:00-21:00, statique",
+                "## Pyramid | 20", "> 8 x 1:00 repos 1:30 1:15 1:00 0:45 0:45 0:30 0:30 signal 0:15",
+                "## Short | 20", "> 4 x 1:00 1:30 récup 2:00 1:45",
+                "## Extra | 20", "> 2 x 1:00 1:10 1:20 rest 2:00 1:45",
+                "## Pairs | 40", "> 4 x 1:00 recovery 1:00 1:10 1:20 1:30 binômes")))
+            page.click("button:text-is('Ajouter')")
+            timers = lambda: {e["nom"]: e["ch"] for e in page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).seances[0].ex")}
+            names = lambda: page.locator(".pas > b").all_inner_texts()
+            values = lambda: page.locator(".pas input").evaluate_all("l => l.map(x => x.value)")
+            boxes = lambda: page.locator(".coche input").evaluate_all("l => l.filter(x => x.offsetParent).map(x => x.checked)")
+            edit = lambda name: page.locator(".carte", has_text=name).locator("text=Modifier").click()
+            save = lambda: page.click("button:text-is('Enregistrer')")
+            before = timers()
+
+            edit("Pyramid")
+            assert boxes() == [True, False]
+            assert names() == ["Durée de chaque apnée"] + [f"Récupération {i}" for i in range(1, 8)], names()
+            assert values() == ["1:00", "1:30", "1:15", "1:00", "0:45", "0:45", "0:30", "0:30"]
+            save()
+            assert timers() == before, "Saving without changes keeps the same timers"
+            edit("Pyramid")
+            page.fill("#n", "3")
+            assert values() == ["1:00", "1:30", "1:15"]
+            page.fill("#n", "9")
+            assert values()[-3:] == ["0:30", "0:30", "0:30"] and len(values()) == 9, "Values come back, new ones copy the last"
+            page.click("text=Même récupération partout")
+            assert values() == ["1:00", "1:30"]
+            page.click("text=Même récupération partout")
+            assert values()[1:4] == ["1:30", "1:15", "1:00"], "The others come back"
+            page.click("text=Même durée partout")
+            assert names()[:4] == ["Apnée 1", "Récupération 1", "Apnée 2", "Récupération 2"] and len(names()) == 17
+            page.fill("[aria-label='Récupération 3'] input", "abc")
+            save()
+            assert "Récupération 3 : écrivez le temps comme 1:30." in page.inner_text("#app")
+            page.fill("[aria-label='Récupération 3'] input", "90")
+            page.click("[aria-label='Ajouter 5 secondes : Récupération 3']")
+            page.click("[aria-label='Enlever 5 secondes : Apnée 2']")
+            assert values()[2] == "0:55" and values()[5] == "1:35"
+            page.fill("#n", "50")
+            assert len(names()) == 99 and page.evaluate("document.documentElement.scrollWidth") <= 384
+            page.fill("#n", "51")
+            save()
+            assert "entre 1 et 50" in page.inner_text("#app")
+            page.fill("#n", "3")
+            page.fill("#mi", "30")
+            save()
+            assert timers()["Pyramid"] == {**before["Pyramid"], "n": 3, "durs": [60, 55, 60], "repos": [90, 75]}, timers()["Pyramid"]
+
+            edit("Short")
+            assert values() == ["1:00", "2:00", "1:30", "1:45", "1:30", "1:45", "1:30"], "Missing values are filled in, as in the timer"
+            page.click("text=Même durée partout")
+            page.fill("[aria-label='Durée de chaque apnée'] input", "0:07")
+            for _ in range(2):
+                page.click("[aria-label='Enlever 5 secondes : Durée de chaque apnée']")
+            assert values()[0] == "0:05", "The button stops at 5 seconds"
+            page.click("text=Même durée partout")
+            assert values()[::2] == ["0:05"] * 4, "The single value is copied everywhere"
+            page.fill("#n", "1")
+            assert boxes() == [] and names() == ["Durée de chaque apnée"]
+            save()
+            assert (timers()["Short"]["durs"], timers()["Short"]["repos"]) == ([5], [])
+
+            edit("Extra")
+            assert boxes() == [False, True] and values() == ["2:00", "1:00", "1:10"], "Values the timer never used are left out"
+            page.click("text=‹ Retour")
+            edit("Pairs")
+            assert boxes() == [True, False] and values() == ["1:00", "1:00", "1:10", "1:20", "1:30"]
+            save()
+            assert timers()["Pairs"] == before["Pairs"]
+            page.click("text=Copier le texte")
+            assert "> 4 x 1:00 récup 1:00 1:10 1:20 1:30 binômes" in page.input_value("#tx")
+            page.click("text=‹ Retour")
+            if os.environ.get("SHOTS"):
+                edit("Pairs")
+                page.click("text=Même durée partout")
+                page.screenshot(path=os.environ["SHOTS"] + "/series.png", full_page=True)
+                page.click("text=‹ Retour")
+
+            # A new exercise: one duration and one recovery. The timer has no recovery after the last breath-hold
+            page.click("text=+ Exercice libre")
+            page.fill("#nm", "New")
+            page.select_option("#ty", "series")
+            assert boxes() == [True, True] and values() == ["1:00", "1:00"]
+            page.fill("#n", "2")
+            save()
+            assert (timers()["New"]["durs"], timers()["New"]["repos"]) == ([60], [60])
+            assert not re.search(r"\brepos\b", page.inner_text("#app"), re.I)
+            page.click("text=‹ Retour")
+            page.select_option("#langue", "en")
+            page.locator(".ligne >> text=Edit").first.click()
+            page.locator(".carte", has_text="Pyramid").locator("text=Edit").click()
+            assert names()[:2] == ["Breath-hold 1", "Recovery 1"]
+            page.set_viewport_size({"width": 320, "height": 700})
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            context.close()
+
             # A session opened before the server has answered: changes are sent without going back to the home page
             context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block")
             page = context.new_page()
