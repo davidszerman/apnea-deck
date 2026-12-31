@@ -12,11 +12,25 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Goals by level: tick the levels supervised in a session (AEL, AP, ACEL, AC, IE) to recall their goals when preparing and starting it, in public sessions and templates, and on the printed sheet. During the session they are behind a “Goals” button, under the timer. The values come from the FFESSM manuals. (#25)
 - A safety text is always shown with the goals and cannot be edited: “End-of-course goals, not today's programme. Never hyperventilate, never without supervision.” (#25)
 - With accounts, the administrator changes the goals for everyone, adds and hides levels, and can return to the FFESSM values. (#25)
+- Dark, high-contrast display, set on each phone: light by default, dark, or automatic. The incident screen and the printed sheet do not change. (#30)
+- Voice announcements, off by default and set for each session: starts and recoveries, time left at two adjustable moments, last set. They come on top of the beeps, use only voices installed on the phone, and stay silent during a static breath-hold unless asked. When the start waits for the instructor or for the OK sign, the voice never says to go. (#31)
+- A safety text under the voice settings: “The voice helps follow the timer. It does not replace supervision.” (#31)
+- Training cycles: sessions in order towards a goal, with optional levels, progress and the next session. A cycle is private and can be duplicated with its sessions. (#32)
+- “Earlier versions” of a session, template, saved exercise, debrief or cycle, and “Recently deleted” on the home page. The version that is replaced is kept too, and a restored session is private. (#28)
+- “My data” exports everything to one file and imports it. Nothing is overwritten: what differs arrives as a copy. The file contains no username, password or e-mail address. (#29)
 
 ### Changed
 
+- The timer keeps running, with its beeps, while “Programme” is open. It stays visible at the top, next to “Incident”. (#27)
+- If the page reloads during a session, the timer comes back paused where it was, with a new warning: “Timer interrupted, now paused. Check where the group is before starting it again.” Before, it started again from the beginning. (#27)
 - Printed sheet and Word file: the exercises stay on one page whenever the text can be 9 points or more. The size is now measured instead of estimated, so the text is as large as possible. When level goals take too much room, they move to the safety page with their safety text. (#33)
 - If the exercises still do not fit, a message says so before printing. The table continues on another page with its column titles, no exercise is cut in two, and no instruction is removed. (#33)
+
+### Before updating
+
+- Back up the `data` folder. The database is not converted.
+- Without accounts, anyone who has the address can now also see and restore deleted items. (#28)
+- Going back to an earlier version hides the cycles, without deleting them, but a phone that has some then keeps showing “Not sent yet” and may not send deletions until the server is updated again. (#32)
 
 ## 1.6.0
 

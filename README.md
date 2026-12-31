@@ -11,6 +11,9 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
 - **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. A setup time is added. For planning only, never a start signal.
+- **Voice announcements**: off by default, set for each session. A voice of the phone announces the starts, the time left and the last set, on top of the beeps. It does not replace supervision.
+- **Timer that survives**: it keeps running while the programme is open, and comes back paused, at the same place, if the page reloads.
+- **Training cycles**: group sessions towards a goal, and see how many are done and which one is next.
 - **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session and on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
@@ -20,6 +23,9 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
 - **Optional OIDC sign-in**: with accounts, use an identity provider such as Authentik in addition to passwords.
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
+- **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
+- **Export and import**: all your data in one file. An import never overwrites anything.
+- **Dark display**: high contrast, for poorly lit pools. Light by default, set on each phone.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 
 ## Safety
@@ -38,7 +44,7 @@ Apnea Deck is an organisation tool. It does not monitor divers and does not repl
 
 **There is no login by default.** Anyone who can reach the address can read and edit the sessions. If that is not what you want, turn on [accounts](#accounts) or put the app behind an authenticating reverse proxy.
 
-When the same session is edited on two devices, the last version sent wins. The server keeps the 20 previous versions.
+When the same session is edited on two devices, the last version sent wins. The server keeps the 20 previous versions, and the app can restore them. A version is saved at each pause in the changes. A deleted item can be recovered too: by its owner with accounts, by anyone who can reach the address without them.
 
 ## Installation
 
@@ -80,7 +86,7 @@ Settings under `environment:` in `compose.yaml` still work, and win over the sam
 
 ## Accounts
 
-Accounts are off by default. When they are on, each account has its own sessions, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. Whoever manages the server can still read the database.
+Accounts are off by default. When they are on, each account has its own sessions, cycles, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. Whoever manages the server can still read the database.
 
 1. Back up the `data` folder.
 2. Set these two in [`.env`](#settings), or add this to the service in `compose.yaml`, then run `docker compose up -d`:
