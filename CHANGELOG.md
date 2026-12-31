@@ -9,6 +9,11 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Optional date on each session. The home page sorts sessions into upcoming, date passed to confirm, no date, and done. Without any date, it stays as before. (#8)
 - A finished session is marked as done, with or without a debrief, unless its date is still to come. This can be corrected by hand. (#8)
 - The date is used for printing, and in the text that is copied or pasted. It is never shown to other people when a session is public. (#8)
+
+## 1.4.0
+
+### Added
+
 - Session templates. Two are provided with the app, any session can be saved as a personal template, and using one always creates a separate session. (#5)
 - Shared templates, when accounts are on: the administrator can offer their session templates and saved exercises to everyone, and hide the provided ones. They are available without an account, and offline after a first visit. (#5)
 - Each saved exercise says whether it is intended for static, dynamic or both. Existing ones are sorted from their type. (#5)
