@@ -227,6 +227,37 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.post("template", {"id": "type-3", "hidden": False}, david)[0], 200)
         self.assertEqual(read("")["hidden"], [])
 
+    def test_levels(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        levels = lambda cookie="": self.get(cookie, "/api/templates")["levels"]
+        change = lambda code, level, cookie=david: self.post("level", {"code": code, "level": level}, cookie)[0]
+        goals = {"nom": "Level", "dist": 60, "n": 4, "m": 25, "inter": 75, "stat": 60, "puis": 25, "puisT": 30, "prof": 10, "autres": "Rescue"}
+
+        self.assertEqual(levels(), [])
+        self.assertEqual(change("AP", goals, bob), 403)
+        self.assertEqual(change("AP", goals, None), 401)
+        for code, level in (
+            ("ap", goals), ("A", goals), ("AP", []), ("AP", {}), ("AP", {"nom": "No goal"}), ("AP", {"dist": 0}),
+            ("AP", {"dist": 1001}), ("AP", {"dist": True}), ("AP", {"dist": "50"}), ("AP", {"n": 4, "m": 25}),
+            ("AP", {"puis": 25}), ("AP", {"stat": 60, "puisT": 30}), ("AP", {"dist": 50, "autres": "x" * 201}),
+        ):
+            self.assertEqual(change(code, level), 400, (code, level))
+        self.assertEqual(levels(), [])
+
+        self.assertEqual(change("AP", {**goals, "other": "ignored"}), 200)
+        self.assertEqual(change("NEW2", {"dist": 30, "masque": True}), 200)
+        # Everyone reads them, without an account too
+        for cookie in ("", bob, david):
+            self.assertEqual(levels(cookie), [{"code": "AP", **goals}, {"code": "NEW2", "dist": 30, "masque": True}])
+        self.assertEqual(change("NEW2", {"dist": 40}), 200)
+        self.assertEqual(change("AP", None), 200)
+        self.assertEqual(levels(), [{"code": "NEW2", "dist": 40}])
+        for i in range(29):
+            self.assertEqual(change(f"L{i}", {"dist": 25}), 200)
+        self.assertEqual(change("MORE", {"dist": 25}), 507)
+        self.assertEqual(change("NEW2", {"dist": 45}), 200, "A full list can still be changed")
+
     def test_passwords(self):
         david = self.admin()
         phone = self.post("register", {"name": "bob", "password": PASSWORD})[2]
