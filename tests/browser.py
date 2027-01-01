@@ -391,7 +391,7 @@ def shared():
             assert run("today", "Enregistrer le bilan") == 0 and kept("today")["faite"] == day(0)
             assert run("missed", "Terminer sans bilan") == 1 and kept("missed")["faite"] == day(0)
             assert run("tomorrow", "Terminer sans bilan") == 1 and "faite" not in kept("tomorrow"), "A trial run does not count"
-            assert heads() == ["À venir", "Sans date", "Faites (2)"]
+            assert heads() == ["À venir", "Sans date", "Séances réalisées (2)"]
             page.click("summary")
             edit_row(page.locator("#faites .ligne", has_text="today"))
             page.click("text=Voir le bilan")
@@ -421,7 +421,7 @@ def shared():
             assert (kept("pasted")["date"], kept("pasted")["debut"], kept("pasted")["note"]) == (day(5), "12:00", "")
             step_back(page)
             choose(page, "#langue", "en")
-            assert heads() == ["Upcoming", "No date", "Done (1)"]
+            assert heads() == ["Upcoming", "No date", "Completed sessions (1)"]
             assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             if os.environ.get("SHOTS"):
                 choose(page, "#langue", "fr")
@@ -3939,7 +3939,7 @@ def demo():
             banner = page.inner_text("#demo")
             assert "Demo. Your changes are erased every day at 1 am (Paris time). Do not enter names or health information. Never hold your breath in water without direct supervision." in banner
             home = page.inner_text("#app")
-            assert "1 session done out of 3" in home and "Upcoming" in home and "Done (1)" in home
+            assert "1 session done out of 3" in home and "Upcoming" in home and "Completed sessions (1)" in home
             assert "stay on this phone" in home and "anyone who has the address" not in home
             for missing in ("Connecting", "Sign in", "Public sessions", "Recently deleted"):
                 assert missing not in home, missing

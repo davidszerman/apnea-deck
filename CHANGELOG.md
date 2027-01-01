@@ -42,6 +42,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Shorter edit page: title, date, times and type of session, then the exercises. The other settings are in two folded lines, “Group and organisation” and “Sounds and announcements”, which show their values. Tap the name of an exercise to open it: “Remove” and “Copy to my saved exercises” are on its page. The actions of the session page are no longer repeated there. (#79)
 - “Run this session” is now “View the session” on the edit page, because it starts nothing. (#79)
 - The swimmer has the same size on the three tabs.
+- The folded list of done sessions on the home page is now called “Séances réalisées”, “Completed sessions” in English.
 
 The database gets one more table and three more columns at startup. Nothing already saved changes.
 
