@@ -2880,10 +2880,34 @@ def get_ready():
             page.fill("#mi", "20")
             save()
             assert "avant" not in ch(3)
+
+            # The duration of the exercise follows, and the total of the session with it
+            total = lambda: int(re.search(r"exercices : (\d+) min", text()).group(1))
+            minutes = lambda: page.input_value("#mi")
+            before = total()
             edit(3)
+            assert minutes() == "20" and not page.is_visible("#compte"), "Opening the form changes nothing"
+            for choice, expected in (("30", "21"), ("60", "21"), ("120", "22"), ("0", "20"), ("autre", "21")):
+                page.select_option("#avant", choice)
+                assert minutes() == expected and page.is_visible("#compte") == (choice != "0"), (choice, minutes())
+            page.fill(other, "3:20")
+            assert minutes() == "24" and "Exercice 2:20, mise en place 2:00, préparation 3:20" in text(), text()
+            page.fill(other, "x")
+            assert minutes() == "24"
+            page.select_option("#ty", "pause")
+            assert minutes() == "20", "No such time before a countdown"
+            page.select_option("#ty", "series")
+            page.select_option("#avant", "120")
+            page.fill("#mi", "30")
+            page.select_option("#avant", "60")
+            assert minutes() == "29", "A duration typed by hand is kept, and follows as well"
             page.select_option("#avant", "10")
             save()
-            assert ch(3)["avant"] == 10
+            assert ch(3)["avant"] == 10 and total() == before + 9
+            edit(3)
+            assert minutes() == "29", "Not added twice"
+            page.fill("#mi", "20")
+            save()
             edit(7)
             assert page.input_value("#avant") == "autre" and page.input_value(other) == "0:45"
             page.click("text=‹ Retour")
