@@ -88,6 +88,7 @@ The database gets one more table and three more columns at startup. Nothing alre
 
 ### Fixed
 
+- A change made just before going back to the home page could be replaced by its older version, when a slow answer from the server arrived after the change was sent. (#91)
 - A public session with a level disappeared from the home page when the app was opened again. (#55)
 - The “Light” display stays light on an Android phone in dark mode: the browser no longer darkens the page by itself.
 

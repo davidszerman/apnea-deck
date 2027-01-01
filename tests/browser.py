@@ -5339,7 +5339,46 @@ def computer():
             server.kill()
 
 
-TESTS = [sharing, planning, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
+def late_answer():
+    """An answer that left the server before a change was sent does not bring the old version back."""
+    url = "http://localhost:8800"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8800"})
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR").new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            ready(page, url)
+            title = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).seances.map(s => s.titre).join()")
+            sent = lambda name: until(page, f"fetch('/api').then(r => r.json()).then(d => d.seances.map(s => s.titre).join() === '{name}')")
+            paste(page, "# Old | 12:00-13:00, statique\n## Step | 5")
+            sent("Old")
+            go_home(page)
+            page.wait_for_timeout(300)
+            # The next answer is read now, and arrives only after the change is saved on the server
+            page.evaluate("""() => { const real = window.fetch; window.fetch = async (u, o) => {
+                if (o?.method || !/\\/api$/.test(u) || window.late) return real(u, o);
+                const answer = await real(u, o); await new Promise(r => { window.late = r }); window.arrived = true; return answer } }""")
+            edit_row(page.locator("#accueil .ligne", has_text="Old"))
+            page.fill("#ti", "New")
+            go_home(page)
+            until(page, "!!window.late")
+            sent("New")
+            page.wait_for_timeout(200)
+            page.evaluate("late()")
+            page.wait_for_timeout(500)
+            assert page.evaluate("arrived") and title() == "New" and "New" in page.inner_text("#accueil"), title()
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
 
 
 def main():

@@ -508,10 +508,10 @@ const champ=(txt,p,t="input")=>h("label",{},txt,h(t,p));
 /* ---------- enregistrement en ligne ----------
  Seulement quand la page vient du serveur. Le téléphone garde toujours sa copie :
  on envoie ce qui a changé depuis le dernier échange, et on reçoit le reste à l'accueil. */
-const API=DEMO||location.protocol==="file:"?"":"/api",G=["seances","biblio","bilans","modeles","cycles"];let minuteur=0,envoi=false,encore=false,etat="",recu=0;
+const API=DEMO||location.protocol==="file:"?"":"/api",G=["seances","biblio","bilans","modeles","cycles"];let minuteur=0,envoi=false,encore=false,envois=0,etat="",recu=0;
 const dit=t=>{etat=t;const e=$("sync");if(e)e.textContent=t};
 const attente=()=>{const o=[],vus=new Set();for(const g of G)for(const x of DB[g]){const k=g+"/"+x.id,j=JSON.stringify(x);vus.add(k);if(DB.sync[k]!==j)o.push([k,j])}for(const k in DB.sync)if(!vus.has(k))o.push([k,null]);return o};
-const envoie=async()=>{if(!API||!recu)return;const base=DB;if(envoi){encore=true;return}envoi=true;try{for(const[k,j]of attente()){const r=await fetch(API+"/"+k,{method:j===null?"DELETE":"PUT",headers:{"X-Apnea-Deck":"1","X-Apnea-Deck-Account":String(DB.compte?.id??""),"Content-Type":"application/json"},body:j===null?undefined:j});if(DB!==base)break;if(r.status===401||r.status===409){dehors(await r.json());break}if(!r.ok)throw r.status;if(j===null)delete DB.sync[k];else DB.sync[k]=j}range();if(recu&&DB===base)dit(_("Enregistré en ligne."))}catch{dit(_("Pas encore envoyé : gardé sur ce téléphone."))}envoi=false;if(encore){encore=false;envoie()}};
+const envoie=async()=>{if(!API||!recu)return;const base=DB;if(envoi){encore=true;return}envoi=true;try{for(const[k,j]of attente()){const r=await fetch(API+"/"+k,{method:j===null?"DELETE":"PUT",headers:{"X-Apnea-Deck":"1","X-Apnea-Deck-Account":String(DB.compte?.id??""),"Content-Type":"application/json"},body:j===null?undefined:j});if(DB!==base)break;if(r.status===401||r.status===409){dehors(await r.json());break}if(!r.ok)throw r.status;envois++;if(j===null)delete DB.sync[k];else DB.sync[k]=j}range();if(recu&&DB===base)dit(_("Enregistré en ligne."))}catch{dit(_("Pas encore envoyé : gardé sur ce téléphone."))}envoi=false;if(encore){encore=false;envoie()}};
 /* Comptes, si le serveur les utilise. acces : "" inconnu, "non" sans comptes, "hors" non connecté, "oui" connecté.
  DB.compte dit à qui sont les données de ce téléphone : elles ne partent jamais vers un autre compte. */
 let acces="",inscription="closed",courriel=false,sso="";
@@ -599,7 +599,9 @@ const miens=g=>DB[g].filter(x=>g==="modeles"||!intact(g,x));
  Le reste attend l'accueil, comme tout ce qui demande un choix : autre compte, ou élément jamais échangé que le serveur connaît déjà. */
 const envoieSeul=d=>{if((DB.compte?.id??null)!==(d.account?.id??null))return;const connus=new Set(d.supprimes);for(const g of G)for(const x of d[g]||[])connus.add(g+"/"+x.id);
 if(attente().some(([k])=>(!DB.sync[k]||DB.sync[k]===IMPORTE)&&connus.has(k)))return;acces=d.account?"oui":"non";recu=1;envoie()};
-const recoit=async()=>{if(!API)return;const base=DB;try{const r=await fetch(API,{cache:"no-store"});if(r.status===401){const d=await r.json();if(!d.accounts)throw 0;voitVersion(d);if(DB===base){dehors(d);recoitPub();recoitCom()}return}if(!r.ok||!/json/.test(r.headers.get("Content-Type")))throw 0;const d=await r.json();voitVersion(d);
+const recoit=async()=>{if(!API)return;const base=DB,n=envois;try{const r=await fetch(API,{cache:"no-store"});if(r.status===401){const d=await r.json();if(!d.accounts)throw 0;voitVersion(d);if(DB===base){dehors(d);recoitPub();recoitCom()}return}if(!r.ok||!/json/.test(r.headers.get("Content-Type")))throw 0;const d=await r.json();voitVersion(d);
+// A change was sent in the meantime: this answer may be older than it, and would bring the old version back
+if(n!==envois)return recoit();
 if(DB!==base)return;for(const g of G)d[g]?.forEach(x=>nette(g,x));if(!surAccueil()){envoieSeul(d);return}nbSuppr=(d.supprimes||[]).length;const suppr=new Set(d.supprimes),c=d.account,avant=acces;let change=false;
 if(DB.compte&&DB.compte.id!==c?.id){if(!c){acces="non";recu=0;etat="";if(avant!=="non")redessine();else dit("");return}if(DB.cours||attente().length){dehors({});return}vide()}
 if(c&&!DB.compte){associe(d);change=true}
