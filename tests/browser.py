@@ -3765,6 +3765,7 @@ def demo():
     root = SERVER.parent.parent
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         subprocess.run([sys.executable, str(root / "demo" / "build.py"), folder + "/apnea-deck"], check=True)
+        subprocess.run([sys.executable, str(root / "demo" / "build.py"), folder + "/apnea-deck/preview", "--preview"], check=True)
         server = subprocess.Popen([sys.executable, "-m", "http.server", "8790", "--bind", "127.0.0.1", "--directory", folder], stderr=subprocess.DEVNULL)
         url = "http://localhost:8790/apnea-deck/"
         try:
@@ -3886,16 +3887,48 @@ def demo():
             # Nothing but the page and its icons: no server, no other site
             assert {r for r in requests if not r.startswith("blob:")} <= {url, url + "icon.svg", url + "manifest.webmanifest", url + "sw.js"}, set(requests)
 
-            # Offline after the first visit
-            context = browser.new_context(locale="fr-FR")
+            # The preview of the next version is on the same site: each keeps its own data and its own offline copy
+            context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR")
             page = context.new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            page.set_default_timeout(8000)
+            keys = lambda: page.evaluate("Object.fromEntries(Object.entries(localStorage))")
+            warning = "Preview of a version in preparation. It may contain errors: do not use it for a real session."
+
+            def offline_copy(name):
+                page.evaluate("navigator.serviceWorker.ready.then(() => 1)")
+                until(page, "() => caches.open('apnea-deck-%s-1').then(c => c.keys()).then(k => k.length === 3)" % name)
+
             page.goto(url)
-            page.evaluate("navigator.serviceWorker.ready.then(() => 1)")
-            until(page, "() => caches.open('apnea-deck-demo-1').then(c => c.keys()).then(k => k.length === 3)")
+            offline_copy("demo")
+            assert warning not in page.inner_text("#demo")
+            choose(page, "#vue", "sombre")
+            change(page, "Kept")
+            kept = keys()
+            page.goto(url + "preview/")
+            offline_copy("preview")
+            banner = page.inner_text("#demo")
+            assert warning in banner and "Never hold your breath in water without direct supervision." in banner
+            assert open_settings(page).input_value("#vue") == "auto"
+            go_home(page)
+            choose(page, "#vue", "")
+            choose(page, "#langue", "fr")
+            assert "Essai d'une version en préparation. Elle peut contenir des erreurs : ne l'utilisez pas pour une vraie séance." in page.inner_text("#demo")
+            page.click("text=Réinitialiser la démo")
+            page.click("text=Effacer vos changements, sûr ?")
+            after = keys()
+            assert {k: v for k, v in after.items() if not k.startswith("preview-")} == kept
+            assert json.loads(after["preview-bassin-2"])["moi"] == "Demo instructor"
+
+            # Offline after the first visit
             server.kill()
             server.wait()
             page.reload()
-            assert "Reset demo" in page.inner_text("#demo")
+            assert warning in page.inner_text("#demo")
+            page.goto(url)
+            assert "Reset demo" in page.inner_text("#demo") and warning not in page.inner_text("#demo")
+            assert instructor(page) == "Kept"
+            assert not errors, errors
             browser.close()
         finally:
             server.kill()

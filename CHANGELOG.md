@@ -14,6 +14,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - The back button of the phone goes back to the previous page instead of leaving the app. During a session it never leaves the timer, and the incident instructions stay. (#70)
 - Three tabs at the bottom of the screen: sessions, library and settings. Each phone can choose one page or a beginner mode instead, under “Layout”, without an account and without a network. Tabs are hidden during a session. (#72)
 - A search field in the exercise library. (#72)
+- A preview of the next version, next to the public demo: it shows what is merged but not published yet, and says so. Its data and its offline copy are separate. The public demo still follows the published versions. (#75)
 
 ### Changed
 
