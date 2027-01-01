@@ -45,6 +45,8 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Templates**: start from a provided session or exercise, or make your own, in the library or from an open session. Any exercise of a session can be copied to the saved exercises. With accounts, administrators and content managers can share templates and exercises with everyone, and change or delete the shared ones.
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session, and those of the session type on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, an administrator or a content manager can change them and add levels. The text under the goals, which contains a safety message, can be changed or emptied in each session; an administrator or a content manager sets the default one in French and English. The safety page of the printed sheet always keeps its own message.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session. The pool tests of the FFESSM, AIDA, PADI, CMAS and Molchanovs exams are provided, grouped by federation. The official document in force prevails, and Apnea Deck is not affiliated with any of them. Instructions and safety instructions have separate fields.
+- **Favourites and recent**: a star keeps an exercise at the top of the library, followed by the last five picked. With accounts, they follow the person and nobody else sees them.
+- **Use count**: how many times each exercise and template was picked, with a sort, to help choose one or find what can be deleted. It starts when this version is installed.
 - **Optional debrief**: note what was done, skipped, changed or replaced. The time and exercise of a reported incident are already there, and can be removed.
 - **Carry over**: in a cycle, the next session of the same type offers what was skipped, changed or replaced the last time.
 - **Season summary**: sessions done from September to August, with the time and the last date of each type of exercise. Past seasons stay available.
@@ -62,6 +64,7 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Computer and large tablet**: from 1,000 pixels wide, the list stays beside the open session, exercise or template, and the edit page has two columns.
 - **Back button**: the one of the phone goes back to the previous page. During a session, it never leaves the timer.
 - **Dark display**: high contrast, for poorly lit pools. By default it follows the phone, light or dark. “Light” or “Dark” can be chosen on each phone.
+- **Text size**: normal, large or very large, chosen on each phone. The live session and the printed sheet do not change.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 - **New version message**: an open page offers to reload after an update of the server, never during a session.
 
@@ -75,7 +78,7 @@ Apnea Deck is an organisation tool. It does not monitor divers and does not repl
 
 ## How it works
 
-- A single web page, installable on the phone's home screen.
+- A single web page, installable on the phone's home screen with “Install the app”, in the settings.
 - A small server written in Python using only the standard library, with a SQLite database.
 - Self-hosted with Docker. No third-party service, no tracking. The only exception is the “Google Calendar” button: when tapped, it sends the title, the times and the programme of the session to Google.
 
@@ -97,7 +100,7 @@ You need Docker with the Compose plugin. These instructions work once the first 
 2. Download [`compose.yaml`](compose.yaml) into this folder.
 3. Start it with `docker compose up -d`, then open <http://localhost:8000>.
 
-To use it on a phone, publish it behind a reverse proxy with HTTPS: browsers only allow offline use over HTTPS. Then add the page to the home screen.
+To use it on a phone, publish it behind a reverse proxy with HTTPS: browsers only allow offline use over HTTPS. Then tap “Install the app” in the settings. On an iPhone, the app shows the steps to follow in Safari.
 
 Everything is stored in `data/apnea-deck.db`. Include this folder in your backups.
 
@@ -156,6 +159,7 @@ Accounts are off by default. When they are on, each account has its own sessions
 
 - **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username, the instructor's name, the text under its goals and the texts of its safety page. Debriefs and session dates are never public. An administrator or a content manager can hide someone else's public session, without changing or deleting it.
 - **Templates**: session templates and saved exercises are private to each account. An administrator or a content manager can add their own to the shared ones (“Add to shared”), for everyone, including people without an account. What is shared belongs to no account: all of them can change, hide, delete and restore it, and it stays when the person who added it leaves. If two people change it at the same time, the second one is told and nothing is overwritten. “Remove from shared” puts it in “Mine” of the person who removes it. They can also change the provided exercises and session templates in French and English (the language of the app first, the other one on demand, and neither is required), delete them for everyone and restore them. Their changes are kept when the app is updated: if the provided text has changed too, the app shows them both. An exercise of a public session can be copied by anyone with an account. The instructor's name is not included.
+- **Use count**: the server keeps, for each exercise and template, a total and the date of the last use. A total below 5 on shared content is shown as “Used less than 5 times”, so that nobody can guess who used it. Administrators and content managers see the exact number and the month of the last use, never who or in which session. Sessions of people without an account stay on their phone and are not counted.
 - **Forgotten password**: the administrator creates a link in “Manage accounts”, in the settings, under “Administration”. It works once, for 24 hours. With [account e-mails](#account-e-mails), people can also receive a link themselves. An administrator runs the command of step 3 again for their own account, which also reactivates it if another administrator deactivated it.
 - **Removing access**: a device stays signed in for 180 days, renewed as it is used. “Deactivate”, in “Manage accounts”, signs the account out of all its devices. Nothing is erased. Its public sessions are hidden until “Reactivate” restores access; copies made by other people stay.
 - **Several administrators**: “Make administrator”, in “Manage accounts”, asks for your password and gives the other person the same rights as yours, including over the accounts. They need to have signed in once, with a password or the identity provider. Administrators can remove each other's rights but never their own, so one always remains. What a person shared with everyone stays shared.
