@@ -4,6 +4,12 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 
 > Available in English and French. The language follows the browser and can be changed on the home page.
 
+## Demo
+
+**[Try the demo](https://davidszerman.github.io/apnea-deck/)**, in English, with fictitious sessions. Everything stays in your browser, and your changes are erased every day at 1 am, Paris time. Do not enter names or health information.
+
+It runs without a server, so it does not show accounts, public sessions or earlier versions.
+
 ## Features
 
 - **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
@@ -177,7 +183,16 @@ python3 -m unittest discover tests
 python3 tests/browser.py   # needs Playwright
 ```
 
-Pushing a tag such as `v1.0.0` publishes the image to `ghcr.io`.
+Pushing a tag such as `v1.0.0` publishes the image to `ghcr.io`, then updates the [demo](#demo) on GitHub Pages.
+
+The demo is the page of the app, prepared by `demo/build.py`. To try it on your computer:
+
+```sh
+python3 demo/build.py /tmp/demo/apnea-deck
+python3 -m http.server 8001 --directory /tmp/demo   # then open http://localhost:8001/apnea-deck/
+```
+
+To publish the demo of a fork, set the source to “GitHub Actions” in Settings, Pages. Forks with another name must also change the default path in `demo/build.py`.
 
 ## Developed with Claude
 
