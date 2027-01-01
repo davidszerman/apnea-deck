@@ -4,13 +4,16 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.7.0
+
+**Before updating: back up the `data` folder.** The database gets one more table and three more columns at startup. Nothing already saved changes. Reload the page on each phone.
+
 ### Added
 
 - With accounts, the administrator can change the provided exercises for everyone, exam tests included, in a single form for French and English. A changed or removed safety instruction is shown, old and new, and has to be confirmed. For an exam test, the app asks to check its source. (#69)
 - The administrator's changes are kept after an update. If the provided text has changed too, the app shows both and lets them choose. “Return to the provided text” undoes a change. (#69)
 - The administrator can delete a provided exercise for everyone, except “Introduction”, and restore it from “Deleted exercises”. (#69)
 - “Copy to my saved exercises” on each exercise of one's own sessions, and of public ones with an account. The administrator can also copy it to the shared exercises. Sessions are not changed. (#69)
-
 - The back button of the phone goes back to the previous page instead of leaving the app. During a session it never leaves the timer, and the incident instructions stay. (#70)
 - Three tabs at the bottom of the screen: sessions, library and settings. Each phone can choose a beginner mode instead, under “Layout”, without an account and without a network. Tabs are hidden during a session. (#72)
 - A search field in the exercise library. (#72)
@@ -43,8 +46,6 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - “Run this session” is now “View the session” on the edit page, because it starts nothing. (#79)
 - The swimmer has the same size on the three tabs.
 - The folded list of done sessions on the home page is now called “Séances réalisées”, “Completed sessions” in English.
-
-The database gets one more table and three more columns at startup. Nothing already saved changes.
 
 ### Documentation
 
