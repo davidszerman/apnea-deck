@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- The page of a session shows its cycle, its place in it and the goal of the cycle. Tapping the line opens the cycle. The name and the place are also on the printed sheet, the PDF and the Word file, unless “Show the cycle” is unchecked. The cycle of a public session stays private. (#57)
+
 ### Changed
 
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.

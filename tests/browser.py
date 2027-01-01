@@ -3158,7 +3158,135 @@ def demo():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
+def cycle_of_session():
+    """The cycle on the page of a session and on the sheet, and its privacy when the session is public."""
+    url = "http://localhost:8793"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8793", "APNEA_DECK_ACCOUNTS": "1"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "alice"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone():
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR").new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                ready(page, url)
+                return page
+            page = phone()
+            page.goto(f"{url}/#code={code}")
+            page.fill("#mdp-password", "alice's password")
+            page.click("text=Enregistrer")
+            page.wait_for_selector("text=Compte : alice")
+            home = lambda: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            steps = "".join(f"\n## Step {i} | 5\nEasy\n! Watcher" for i in range(6))
+            for title in ("One", "Two", "Alone"):
+                paste(page, f"# {title} | 12:00-13:00, statique{steps}")
+                home()
+            page.click("text=Nouveau cycle")
+            page.fill("#ct", "Six weeks")
+            for title in ("One", "Two"):
+                page.click("text=Ajouter une séance")
+                page.click(f".pile button:has-text('{title}')")
+            home()
+
+            # Nothing for a session without a cycle
+            row = lambda title: page.locator(".ligne", has_text=title)
+            row("Alone").locator("button").first.click()
+            assert not page.locator("#cycle").count()
+            page.click("text=Imprimer, PDF ou Word")
+            assert not page.locator("#xc").count() and "cycle" not in page.inner_text("#fiche").lower()
+            home()
+            # The line opens the cycle, from both pages. An empty goal is not shown.
+            line = "Cycle « Six weeks », séance 2 sur 2"
+            row("Two").locator("button").first.click()
+            assert page.inner_text("#cycle") == line
+            page.click("#cycle button")
+            page.fill("#cb", "Longer sets")
+            page.click("[aria-label='Monter Two']")
+            home()
+            row("Two").locator("text=Modifier").click()
+            line = "Cycle « Six weeks », séance 1 sur 2"
+            assert page.inner_text("#cycle").split("\n")[0] == line and "Objectif du cycle : Longer sets" in page.inner_text("#cycle")
+            page.click("#cycle button")
+            assert page.input_value("#ct") == "Six weeks"
+            home()
+
+            def shot(name):
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+            # Sheet: on both pages of each format, without the goal of the cycle
+            row("Two").locator("button").first.click()
+            shot("cycle-session")
+            page.click("text=Imprimer, PDF ou Word")
+            shot("cycle-sheet")
+
+            def sheet():
+                texts = [page.inner_text(f"#fiche .{part}") for part in ("p1", "p2")] + pdf_pages(download(page, "Télécharger en PDF").path())
+                with zipfile.ZipFile(download(page, "Télécharger en Word").path()) as file:
+                    texts.append(ElementTree.fromstring(file.read("word/header1.xml")).itertext())
+                texts[-1] = " ".join(texts[-1])
+                assert len(texts) == 5, "The programme and the safety page, one page each"
+                assert not any("longer sets" in text.lower() for text in texts)
+                return [line.lower() in text.lower() for text in texts]
+            assert page.is_checked("#xc") and sheet() == [True] * 5
+            page.uncheck("#xc")
+            assert sheet() == [False] * 5
+            page.click("text=‹ Retour")
+            page.click("text=Imprimer, PDF ou Word")
+            assert page.is_checked("#xc"), "Checked again each time"
+            home()
+
+            # Long name, and a character that the PDF cannot show
+            page.locator(".pile > button", has_text="Six weeks").click()
+            page.fill("#ct", "🐬" + "W" * 199)
+            home()
+            row("Two").locator("button").first.click()
+            assert page.evaluate("document.documentElement.scrollWidth") <= 384
+            page.click("text=Imprimer, PDF ou Word")
+            assert "certains caractères : 🐬." in page.inner_text("[role=status] .alerte")
+            page.uncheck("#xc")
+            assert not page.locator("[role=status] .alerte").count()
+            home()
+            page.locator(".pile > button", has_text="WWW").click()
+            page.fill("#ct", "Six weeks")
+            home()
+
+            # Public session: its owner sees the cycle, a visitor does not
+            row("Two").locator("text=Modifier").click()
+            page.click("text=Rendre publique")
+            page.click("text=Visible par tous, sûr ?")
+            assert page.locator("#cycle").count()
+            sent(page)
+            visitor = phone()
+            visitor.locator(".ligne", has_text="Two").locator("button").first.click()
+            for button in ("Imprimer, PDF ou Word", "‹ Retour", "Lancer cette séance", "Imprimer, PDF ou Word"):
+                assert not visitor.locator("#cycle, #xc").count() and "six weeks" not in visitor.inner_text("body").lower()
+                visitor.click(f"text={button}")
+            assert not visitor.locator("#xc").count() and "six weeks" not in visitor.inner_text("body").lower()
+            public = visitor.evaluate("fetch('/api/public').then(r => r.text())")
+            assert "Two" in public and "cycle" not in public.lower() and "Six weeks" not in public
+
+            # English, without a network
+            page.context.set_offline(True)
+            home()
+            page.select_option("#langue", "en")
+            row("Two").locator("button").first.click()
+            assert page.inner_text("#cycle").split() == "Cycle “Six weeks”, session 1 of 2 Goal of the cycle: Longer sets".split(), page.inner_text("#cycle")
+            page.click("text=Print, PDF or Word")
+            assert "Show the cycle" in page.inner_text("label.coche") and "cycle “six weeks”, session 1 of 2" in page.inner_text("#fiche").lower()
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, get_ready, demo]
 
 
 def main():

@@ -20,7 +20,7 @@ It runs without a server, so it does not show accounts, public sessions or earli
 - **Beeps and getting ready**: in dynamic, a reminder says that the beep is only for the first diver of each set. Each exercise can leave some time to get ready before the first start.
 - **Voice announcements**: off by default, set for each session. A voice of the phone announces the starts, the time left and the last set, on top of the beeps. It does not replace supervision.
 - **Timer that survives**: it keeps running while the programme is open, and comes back paused, at the same place, if the page reloads.
-- **Training cycles**: group sessions towards a goal, and see how many are done and which one is next.
+- **Training cycles**: group sessions towards a goal, and see how many are done and which one is next. A session shows its cycle and its place in it, on its page and on the printed sheet.
 - **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session, and those of the session type on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session. Instructions and safety instructions have separate fields.
