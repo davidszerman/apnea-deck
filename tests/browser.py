@@ -2443,7 +2443,10 @@ def dark_display():
             page.goto(url)
             background = lambda: page.evaluate("getComputedStyle(document.body).backgroundColor")
             LIGHT, DARK = "rgb(255, 255, 255)", "rgb(0, 0, 0)"
-            assert background() == LIGHT, "Light by default, even if the phone is dark"
+            assert page.input_value("#vue") == "auto" and background() == DARK, "Like the phone by default"
+            page.select_option("#vue", "")
+            page.reload()
+            assert page.input_value("#vue") == "" and background() == LIGHT, "Light is kept when chosen, even if the phone is dark"
             # Android browsers can darken a light page by themselves: "canvas" shows the colour really painted
             phone = page.context.new_cdp_session(page)
             phone.send("Emulation.setAutoDarkModeOverride", {"enabled": True})
@@ -3731,6 +3734,7 @@ def demo():
             page.click("text=Effacer vos changements, sûr ?")
             assert instructor(page) == "Demo instructor" and "Reset demo" in page.inner_text("#demo")
             assert page.evaluate("[localStorage.getItem('other'), localStorage.getItem('bassin-affichage')]") == ["1", None]
+            assert page.input_value("#vue") == "auto"
             page.context.close()
 
             # 1 am in Paris, in summer and in winter, on the nights when the clocks change, and from another time zone
