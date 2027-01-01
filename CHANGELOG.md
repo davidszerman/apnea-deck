@@ -4,6 +4,15 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- In dynamic, a sentence says that the beep is only for the first diver, and when the others start. It is shown in the exercise form and under the timer. The safety reminders do not change. (#43)
+- “Time to get ready before the first start” in each exercise, for every timer except the countdown: none by default, 10 minutes at most. “Start without waiting” skips it. In texts: `préparation 0:30` or `ready 0:30` at the end of the timer line. (#43)
+
+### Changed
+
+- In dynamic, the voice says “First diver, set 3” instead of “Start 3”. (#43)
+
 ## 1.6.3
 
 ### Added
