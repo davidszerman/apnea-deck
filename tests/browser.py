@@ -5683,6 +5683,170 @@ def installation():
             server.wait()
 
 
+# Text cut by its box, fields wider than the page, and words broken in the middle
+CUT = """() => { const l = [], seen = e => e.checkVisibility({visibilityProperty: true}) && !e.closest("#fiche");
+    if (document.documentElement.scrollWidth > innerWidth) l.push("sideways: " + document.documentElement.scrollWidth);
+    for (const e of document.querySelectorAll("button, h1, h2, h3, p, small, label, summary, li, .ligne, .deux, .pas, .carte, input:not([type=checkbox]), select"))
+        if (seen(e)) { const b = e.getBoundingClientRect(); if (b.right > innerWidth + 1 || b.left < -1) l.push("outside: " + e.textContent.slice(0, 40));
+            if (e.matches("button, summary, h1") && e.scrollWidth > e.clientWidth + 1 && e.clientWidth) l.push("cut: " + e.textContent.slice(0, 40)) }
+    const walk = document.createTreeWalker(document.querySelector("#app"), NodeFilter.SHOW_TEXT), range = document.createRange();
+    for (let n; n = walk.nextNode();) if (n.parentElement.closest("button, h1, h2, h3, summary, .rang") && seen(n.parentElement))
+        for (const m of n.data.matchAll(/[\\p{L}]{2,}/gu)) { range.setStart(n, m.index); range.setEnd(n, m.index + m[0].length);
+            if (new Set([...range.getClientRects()].map(r => Math.round(r.top))).size > 1) l.push("broken: " + m[0]) }
+    return l }"""
+
+
+def text_size():
+    """The text size changes everything but the live session and the printed sheet."""
+    url = "http://localhost:8805"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8805"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors, problems = [], []
+            size = lambda page, selector="body": page.evaluate("s => getComputedStyle(document.querySelector(s)).fontSize", selector)
+            button = lambda page, name: page.locator(f"button:text-is(\"{name}\")")
+            source = """# {} | 12:00-13:00, statique, niveaux AP
+## Échauffement progressif | 10
+Calme
+! Jamais seul
+> 2 x 1:00 récup 0:30
+## Récupération active | 30"""
+
+            def phone(text, **options):
+                page = local_page(browser, errors, clock=True, **{"viewport": {"width": 320, "height": 640}, **options})
+                page.clock.set_fixed_time("2027-03-02T12:00:00")
+                page.goto(url)
+                if text:
+                    choose(page, "#taille", text)
+                return page
+
+            # It applies at once, and is kept on this phone, even without a network
+            page = phone("")
+            assert open_settings(page).input_value("#taille") == "" and size(page) == "18px" and size(page, "h1") == "22.08px"
+            page.select_option("#taille", "tresgrand")
+            assert size(page) == "25.2px" and "L'écran de séance et la fiche imprimée ne changent pas." in page.inner_text(".page")
+            page.reload()
+            assert size(page) == "25.2px" and open_settings(page).input_value("#taille") == "tresgrand"
+            assert page.evaluate("Object.keys(JSON.parse(localStorage.getItem('bassin-2')))").count("taille") == 0, "Not sent to the other phones"
+            page.evaluate("localStorage.setItem('bassin-taille', '<b>')")
+            page.reload()
+            assert size(page) == "18px"
+            blocked = local_page(browser, errors)
+            blocked.add_init_script("Storage.prototype.setItem = Storage.prototype.getItem = () => { throw new Error('blocked') }")
+            blocked.goto(url)
+            open_settings(blocked).select_option("#taille", "grand")
+            assert abs(float(size(blocked)[:-2]) - 21.6) < .01, "Kept until the page is closed"
+
+            def tour(page, name):
+                """Every page outside a session."""
+                def check(where):
+                    problems.extend((name, where, x) for x in page.evaluate(CUT))
+                    if os.environ.get("SHOTS"):
+                        page.screenshot(path=Path(os.environ["SHOTS"], f"size-{name}-{where}.png"), full_page=page.viewport_size["width"] < 700)
+                english = page.evaluate("document.documentElement.lang") == "en"
+                t = lambda fr, en: en if english else fr
+                check("empty")
+                paste_page(page)
+                page.fill("#imp", source.format("Apnée progressive"))
+                page.click("button:text-matches('^(Ajouter|Add)$')")
+                for block in page.locator("details.pli > summary").all():
+                    block.click()
+                check("edit")
+                page.locator(".carte .ouvre").first.click()
+                check("exercise")
+                step_back(page)
+                view(page)
+                page.click("#actions [aria-expanded=false]")
+                check("session")
+                page.click(PRINT)
+                check("print")
+                step_back(page)
+                go_home(page)
+                new_session(page)
+                check("new")
+                page.click(t("text=Apnée statique", "text=Static apnea"))
+                check("templates to choose")
+                go_home(page)
+                button(page, t("Nouveau cycle", "New cycle")).click()
+                check("cycle")
+                go_home(page)
+                check("home")
+                page.click(".bande button")
+                for block in page.locator("details > summary").all()[1:]:
+                    block.click()
+                check("help")
+                open_library(page)
+                page.locator(".etoile").first.click()
+                page.evaluate("scrollTo(0, 0)")
+                check("library")
+                page.locator("[data-zone] .exrang > button").first.click()
+                check("shared exercise")
+                open_templates(page)
+                check("templates")
+                open_settings(page)
+                check("settings")
+                open_setting(page, t("Mes données", "My data"))
+                check("data")
+                open_setting(page, t("Installer", "Install"))
+                check("install")
+                choose(page, "#menu", "debutant")
+                check("beginner")
+
+            for text in ("grand", "tresgrand"):
+                for language in ("fr-FR", "en-GB"):
+                    tour(phone(text, locale=language), f"{text}-{language[:2]}")
+            tour(phone("tresgrand", viewport={"width": 1000, "height": 700}, color_scheme="dark"), "computer")
+            tour(phone("tresgrand", viewport={"width": 740, "height": 360}), "sideways")
+            assert not problems, "\n".join(map(str, problems))
+
+            # The same pixels in the three sizes: the session, its programme, the incident screen, the sheet and its files
+            def same(text):
+                page = phone(text, color_scheme="light")
+                shots = {}
+                paste(page, source.format("Pareil"))
+                show_print(page)
+                shots["sheet"] = page.evaluate("[...document.querySelectorAll('#fiche *')].map(e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return [b.width, b.height, s.fontSize, s.lineHeight] })")
+                shots["pdf"] = Path(download(page, "Télécharger en PDF").path()).read_bytes()
+                shots["word"] = Path(download(page, "Télécharger en Word").path()).read_bytes()
+                page.emulate_media(media="print")
+                shots["print"] = [x[:3] for x in page.evaluate("[...document.querySelectorAll('#fiche *')].map(e => { const b = e.getBoundingClientRect(); return [b.width, b.height, getComputedStyle(e).fontSize] })")]
+                page.emulate_media(media="screen")
+                step_back(page)
+                launch(page)
+                shots["session"] = page.screenshot()
+                page.click("text=Objectifs")
+                shots["goals"] = page.screenshot()
+                page.click("text=Incident")
+                shots["incident"] = page.screenshot()
+                page.click("text=Fermer")
+                page.click(".bas button:first-child")
+                shots["programme"] = page.screenshot(full_page=True)
+                page.click("text=+ Ajouter un exercice après celui-ci")
+                assert size(page) == "18px"
+                page.reload()
+                assert size(page) == "18px", "Also when the page opens in a session"
+                page.click("button:text-is('Fin')")
+                page.click("button:text-is('Sûr ?')")
+                assert page.locator("h2:text-is('Bilan de la séance')").count() == 1
+                assert float(size(page)[:-2]) == {"": 18, "grand": 21.6, "tresgrand": 25.2}[text], "The debrief follows the setting"
+                problems.extend((text, "debrief", x) for x in page.evaluate(CUT))
+                return shots
+
+            usual = same("")
+            for text in ("grand", "tresgrand"):
+                other = same(text)
+                assert [k for k in usual if usual[k] != other[k]] == [], text
+            assert not problems, "\n".join(map(str, problems))
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.terminate()
+            server.wait()
+
+
 def navigation():
     """Back button of the phone, tabs, and the three layouts."""
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
@@ -6346,7 +6510,7 @@ def late_answer():
             server.wait()
 
 
-TESTS = [use_count, favourites, installation, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
+TESTS = [use_count, favourites, installation, text_size, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
 
 
 def main():
