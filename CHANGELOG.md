@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Documentation
+
+- The README shows screenshots of the home page, a session, the poolside timers and the printed sheet, with the fictitious sessions of the demo.
+
 ## 1.6.6
 
 ### Added
