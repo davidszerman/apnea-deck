@@ -16,7 +16,7 @@ Taken in English with the fictitious sessions of the demo.
 
 | Home page | A session | Breath-hold | Recovery |
 |---|---|---|---|
-| <img src="docs/screenshots/home.png" width="200" alt="Home page: today's session in a frame, the next ones, and three tabs at the bottom"> | <img src="docs/screenshots/session.png" width="200" alt="Session page: edit, print, save as a template or duplicate, then the time slot and each exercise with its times"> | <img src="docs/screenshots/breath-hold.png" width="200" alt="Poolside mode: blue timer during a breath-hold, with the safety instruction in red above it"> | <img src="docs/screenshots/recovery.png" width="200" alt="Poolside mode: green timer during a recovery, with the next breath-hold announced"> |
+| <img src="docs/screenshots/home.png" width="200" alt="Home page: today's session in a frame, the next ones, and three tabs at the bottom"> | <img src="docs/screenshots/session.png" width="200" alt="Session page: edit, print and other actions, the time slot, each exercise with its start time, and the start button always in sight at the bottom"> | <img src="docs/screenshots/breath-hold.png" width="200" alt="Poolside mode: blue timer during a breath-hold, with the safety instruction in red above it"> | <img src="docs/screenshots/recovery.png" width="200" alt="Poolside mode: green timer during a recovery, with the next breath-hold announced"> |
 
 The programme page of the printed sheet, which is followed by the safety page:
 

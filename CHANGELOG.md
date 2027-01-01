@@ -28,6 +28,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Shorter home page: the next session is in a frame, done sessions and debriefs are folded, and the settings and the administrator's pages have their own page. The title band is smaller and keeps the swimmer, on each of the three tabs. “Help” is in this band, at the same place everywhere. (#72)
 - Tapping a session opens it. “Edit” is on its page with “Duplicate”, and both leave the list, which no longer shows the cycle nor the total of the exercises: they are on the page of the session. (#72)
 - “Paste a text” is on the “New session” page, and public sessions are in the library. (#72)
+- Page of a session: “Start the session” is always in sight at the bottom of the screen, each exercise takes one or two lines, and the warning about the start time is above the schedule. The date, the times and the type of session are under the title. (#78)
+- “Duplicate”, “Save as template”, “Copy the text”, “Safety page” and “Delete the session” are behind “⋯” on that page. (#78)
 
 The database gets one more table and three more columns at startup. Nothing already saved changes.
 
