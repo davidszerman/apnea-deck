@@ -766,6 +766,7 @@ def accounts():
             visitor.click("text=Bob's session")
             assert visitor.locator("text=Dupliquer dans mon compte").count() == 0
             visitor.click("text=Lancer cette séance")
+            assert visitor.locator("#actions button").all_inner_texts() == ["Imprimer, PDF ou Word"], "Not their session: no template nor copy from here"
             visitor.click("text=Démarrer la séance")
             visitor.wait_for_selector("#live")
             bob.evaluate("""async () => {
@@ -2427,6 +2428,28 @@ def cycles():
                 sent(page)
                 ready(page, url)
                 assert "cycle « Nouveau cycle »" in page.locator(".ligne", has_text="Three").inner_text()
+            # From an open session, without editing it: print, save as a template, duplicate
+            before = db()["seances"]
+            shown = lambda: a.locator("#actions button").all_inner_texts()
+            open_one = lambda: a.locator(".ligne > button", has_text="One").first.click()
+            open_one()
+            assert shown() == ["Imprimer, PDF ou Word", "Enregistrer comme modèle", "Dupliquer"]
+            a.fill("#pd", "12:10")
+            a.dispatch_event("#pd", "change")
+            a.click("#actions >> text=Imprimer, PDF ou Word")
+            assert a.locator("text=Télécharger en PDF").count()
+            a.click("text=‹ Retour")
+            a.click("#actions >> text=Enregistrer comme modèle")
+            assert db()["modeles"][-1]["titre"] == "One" and "enc" not in db()["modeles"][-1] and db()["seances"] == before
+            home()
+            open_one()
+            a.click("#actions >> text=Dupliquer")
+            assert a.input_value("#ti") == "One (copie)"
+            copies = [s for s in db()["seances"] if s["titre"] == "One (copie)"]
+            assert copies[-1]["debut"] == "12:00" and "faite" not in copies[-1] and len(db()["seances"]) == len(before) + 1
+            assert [s for s in db()["seances"] if s["id"] in {b["id"] for b in before}] == before, "The session itself does not change"
+            home()
+            sent(a)
             # A phone with the data of an earlier version
             a.evaluate("addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2')); delete d.cycles; for (const k in d.sync) if (/^cycles/.test(k)) delete d.sync[k]; localStorage.setItem('bassin-2', JSON.stringify(d))")
             ready(a, url)

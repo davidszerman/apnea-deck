@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- A session opened from the home page or from a cycle can be saved as a template or duplicated without going through “Edit”. These buttons are at the top, with “Print, PDF or Word”, which was below the exercises.
+
 ### Changed
 
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.
