@@ -4,7 +4,9 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
-**Before updating: back up the `data` folder.** The durations already saved are converted, as explained below.
+## 1.6.5
+
+**Before updating: back up the `data` folder.** The durations already saved are converted, as explained under “Changed”. An earlier version does not know the separate setup time and shows shorter sessions.
 
 ### Added
 
