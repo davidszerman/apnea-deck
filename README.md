@@ -111,7 +111,7 @@ Settings under `environment:` in `compose.yaml` still work, and win over the sam
 
 ## Accounts
 
-Accounts are off by default. When they are on, each account has its own sessions, cycles, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. Whoever manages the server can still read the database.
+Accounts are off by default. When they are on, each account has its own sessions, cycles, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. People can also add their first and last name, which only they and the administrators can see. Whoever manages the server can still read the database.
 
 1. Back up the `data` folder.
 2. Set these two in [`.env`](#settings), or add this to the service in `compose.yaml`, then run `docker compose up -d`:
@@ -138,15 +138,16 @@ Accounts are off by default. When they are on, each account has its own sessions
 
 - **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username, the instructor's name, the text under its goals and the texts of its safety page. Debriefs and session dates are never public. The administrator can hide someone else's public session, without changing or deleting it.
 - **Templates**: session templates and saved exercises are private to each account. The administrator can offer their own to everyone, including people without an account, and hide the ones provided with the app. They can also change the provided exercises in French and English, delete them for everyone and restore them. Their changes are kept when the app is updated: if the provided text has changed too, the app shows them both. An exercise of a public session can be copied by anyone with an account. The instructor's name is not included.
-- **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. With [account e-mails](#account-e-mails), people can also receive a link themselves. The administrator runs the command of step 3 again for their own account.
-- **Removing access**: a device stays signed in for 180 days, renewed as it is used. “Deactivate”, in “Manage accounts”, signs the account out of all its devices. Nothing is erased, its public sessions stay visible, and “Reactivate” restores access.
+- **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. With [account e-mails](#account-e-mails), people can also receive a link themselves. An administrator runs the command of step 3 again for their own account, which also reactivates it if another administrator deactivated it.
+- **Removing access**: a device stays signed in for 180 days, renewed as it is used. “Deactivate”, in “Manage accounts”, signs the account out of all its devices. Nothing is erased. Its public sessions are hidden until “Reactivate” restores access; copies made by other people stay.
+- **Several administrators**: “Make administrator”, in “Manage accounts”, asks for your password and gives the other person the same rights as yours, including over the accounts. They need to have signed in once, with a password or the identity provider. Administrators can remove each other's rights but never their own, so one always remains. What a person offered to everyone is no longer offered while they are not an active administrator.
 - **Limits**: 200 accounts, and 500 items or 20 MB per ordinary account.
 - **Turning accounts off again** deletes nothing, but hides everything that belongs to an account until they are turned back on.
 - **Going back to a version without accounts** would show everyone's sessions to everyone. Restore the backup instead.
 
 ## Account e-mails
 
-Off by default. The app can use an existing SMTP server to tell people that their account was created or activated, to send them a link when they forget their password, and to tell the administrator that an account is waiting. It needs accounts.
+Off by default. The app can use an existing SMTP server to tell people that their account was created or activated, to send them a link when they forget their password, and to tell the administrators that an account is waiting. Administrators can also write to the people who agree to it. It needs accounts.
 
 | Variable | Default | Purpose |
 |---|---|---|
@@ -162,8 +163,9 @@ Off by default. The app can use an existing SMTP server to tell people that thei
 2. In “My account”, open “E-mail address”, add yours, and open the link you receive. You will then be told about accounts waiting for activation.
 3. In “Manage accounts”, tap “Send a test e-mail”.
 
-- **Addresses** are optional, used only once confirmed through a link, visible to their owner and the administrator, and deleted on request. They are in the database, so also in its backups.
+- **Addresses** are optional, used only once confirmed through a link, visible to their owner and the administrators, and deleted on request. They are in the database, so also in its backups.
 - **Links**: a forgotten password link works once, for 1 hour. The administrator never receives one: they use the command on the server.
+- **Messages**: “Write a message”, in “Manage accounts”, sends a subject and plain text to one, several or all of the active accounts with a confirmed address that ticked “Receive messages from the administrator”. The box is not ticked by default. Each person gets their own e-mail. Replies go to `APNEA_DECK_SMTP_FROM`. No copy is kept, and a restart while sending loses the e-mails that remain. At most 10 messages a day, so check how many e-mails your provider allows.
 - **If the mail server is down**, the app keeps working, and the administrator can still copy a password link by hand.
 - **Limits**: 5 password e-mails per hour for each account, 5 confirmations per day for each account and each address, and 100 of these e-mails per hour in total.
 

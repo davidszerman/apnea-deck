@@ -118,6 +118,80 @@ class MailTest(test_server.ServerCase):
         self.quiet()  # Five in an hour
         self.assertEqual(self.post("reset", {"code": codes[1], "password": PASSWORD})[0], 200, "The last one still works")
 
+    def progress(self, cookie):
+        deadline = time.monotonic() + 15
+        while True:
+            state = self.get(cookie, "/api/messages")
+            if state["sent"] + state["failed"] == state["total"]:
+                return state
+            self.assertLess(time.monotonic(), deadline)
+            time.sleep(0.05)
+
+    def test_messages_of_the_administrator(self):
+        self.restart(**self.settings, APNEA_DECK_REGISTRATION="open")
+        david = self.confirmed_admin()
+        cookies = {}
+        for name, lang in (("bob", "en"), ("carol", "fr"), ("eve", "fr"), ("fred", "fr"), ("gina", "fr")):
+            body = {"name": name, "password": PASSWORD, "email": name + "@example.org", "lang": lang}
+            cookies[name] = self.post("register", body)[2]
+            if name == "fred":
+                self.mail.next()  # Never confirmed
+            else:
+                self.confirm()
+        accept = lambda name, accepted=True: self.post("messages", {"accepted": accepted}, cookies[name])[0]
+        self.assertFalse(self.get(cookies["bob"], "/api/email")["messages"], "Off until the person agrees")
+        names = ["david", "nobody", *cookies]
+        order = {"names": names, "subject": "Pool closed {0}", "text": "No session é {1}\nSee you"}
+        self.assertEqual(self.post("write", order, david)[0], 404, "Nobody agreed")
+        for name in ("bob", "carol", "fred", "gina"):
+            self.assertEqual(accept(name), 200)
+        self.assertEqual(self.post("messages", {"accepted": "yes"}, cookies["bob"])[0], 400)
+        self.assertEqual(self.post("messages", {"accepted": True})[0], 401)
+        self.post("deactivate", {"name": "gina"}, david)
+        self.assertEqual([a["name"] for a in self.get(david, "/api/accounts") if a["messages"]], ["bob", "carol"])
+        for cookie, status in ((None, 401), (cookies["bob"], 403)):
+            self.assertEqual(self.post("write", order, cookie)[0], status)
+        self.assertEqual(self.get(cookies["bob"], "/api/messages"), 403)
+        for bad in ({"subject": "a\nBcc: x@example.org"}, {"subject": "a\u2028b"}, {"subject": " "}, {"subject": "a" * 121}, {"text": ""},
+                    {"text": "\x00"}, {"text": "\ud800"}, {"text": "a" * 5001}, {"names": "bob"}, {"names": [["bob"]]}):
+            self.assertEqual(self.post("write", {**order, **bad}, david)[0], 400, bad)
+        self.quiet()
+
+        self.assertEqual(self.post("write", order, david)[1]["total"], 2)
+        # The fake server checks that each e-mail shows one recipient only
+        received = [self.mail.next() for _ in range(2)]
+        self.assertEqual([(r[0], r[1]) for r in received], [("bob@example.org", "Pool closed {0}"), ("carol@example.org", "Pool closed {0}")])
+        self.assertTrue(received[0][2].startswith("No session é {1}\nSee you\n"))
+        self.assertIn("You receive this message because", received[0][2], "In the language of the person")
+        self.assertIn("Vous recevez ce message car", received[1][2])
+        self.assertEqual(self.progress(david), {"total": 2, "sent": 2, "failed": 0})
+        self.assertEqual(self.post("write", {**order, "names": ["carol"]}, david)[1]["total"], 1)
+        self.assertEqual(self.mail.next()[0], "carol@example.org")
+        self.progress(david)
+        accept("carol", False)
+        self.assertEqual(self.post("write", {**order, "names": ["carol"]}, david)[0], 404)
+        self.post("email", {"email": ""}, cookies["bob"])
+        self.assertEqual(self.post("write", order, david)[0], 404)
+        self.assertEqual(accept("bob"), 404, "No address any more")
+
+        # A slow server: account e-mails do not wait, and only one message at a time
+        accept("carol"), accept("eve")
+        self.mail.delay = 1
+        self.assertEqual(self.post("write", order, david)[1]["total"], 2)
+        self.assertEqual(self.post("write", order, david)[0], 409)
+        self.post("forgot", {"name": "carol", "lang": "fr"})
+        first = [self.mail.next()[1] for _ in range(3)]
+        self.assertIn("Choisir un nouveau mot de passe Apnea Deck", first[:2])
+        self.mail.delay = 0
+        self.progress(david)
+        # A broken one
+        self.mail.secret = "changed"
+        for _ in range(7):
+            self.assertEqual(self.post("write", order, david)[0], 200)
+            self.assertEqual(self.progress(david), {"total": 2, "sent": 0, "failed": 2})
+        self.assertFalse(self.get(david, "/api/email")["failed"], "About the account e-mails only")
+        self.assertEqual(self.post("write", order, david)[0], 429, "Ten a day")
+
     def test_change_and_delete_the_address(self):
         david = self.confirmed_admin()
         new = {"email": "new@example.org", "current": PASSWORD}
@@ -127,7 +201,7 @@ class MailTest(test_server.ServerCase):
             self.assertEqual(self.post("email", {**new, "email": bad}, david)[0], 422, bad)
         self.assertEqual(self.post("email", new, david)[0], 200)
         old = self.code(self.mail.next()[2], "mail")
-        state = {"enabled": True, "address": "david@example.org", "pending": "new@example.org", "failed": False}
+        state = {"enabled": True, "address": "david@example.org", "pending": "new@example.org", "messages": False, "failed": False}
         self.assertEqual(self.get(david, "/api/email"), state, "The old address stays until the new one is confirmed")
         self.assertEqual(self.post("resend", {}, david)[0], 200)
         self.assertEqual(self.post("confirm", {"code": old})[0], 403, "Replaced by the next link")
@@ -153,7 +227,7 @@ class MailTest(test_server.ServerCase):
         self.assertIn("L'administrateur a créé le compte bob pour vous.", text)
         self.assertIs(self.get(david, "/api/accounts")[0]["confirmed"], False)
         bob = self.post("reset", {"code": self.code(text, "code"), "password": PASSWORD})[2]
-        self.assertEqual(self.get(bob, "/api/email"), {"enabled": True, "address": "bob@example.org", "pending": None})
+        self.assertEqual(self.get(bob, "/api/email"), {"enabled": True, "address": "bob@example.org", "pending": None, "messages": False})
         self.assertEqual(self.get(bob, "/api/accounts"), 403)
         self.assertEqual(self.post("testmail", {}, bob)[0], 403)
         self.assertEqual(self.put(bob, {"id": "a", "titre": "Public", "public": True}), 200)

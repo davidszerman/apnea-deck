@@ -210,7 +210,7 @@ class OidcTest(test_server.ServerCase):
         self.put(bob, shared)
         code = self.post("link", {"name": "bob"}, david)[1]["code"]
         self.assertEqual(self.post("deactivate", {"name": "bob"}, bob)[0], 403)
-        self.assertEqual(self.post("deactivate", {"name": "david"}, david)[0], 404, "Not an administrator")
+        self.assertEqual(self.post("deactivate", {"name": "david"}, david)[0], 404, "Not oneself")
         self.assertEqual(self.post("reactivate", {"name": "bob"}, david)[0], 404)
         self.assertEqual(self.post("deactivate", {"name": "bob"}, david)[0], 200)
         self.assertEqual(self.get(bob), 401)
@@ -222,8 +222,9 @@ class OidcTest(test_server.ServerCase):
             self.assertEqual(self.post(action, {"name": "bob"}, david)[0], 404, action)
         self.assertEqual([(a["name"], a["active"], a["disabled"]) for a in self.get(david, "/api/accounts")],
                          [("david", True, False), ("bob", False, True)])
-        self.assertEqual(self.get("", "/api/public"), [{"by": "bob", "session": shared}], "Hidden one by one, if needed")
+        self.assertEqual(self.get("", "/api/public"), [], "Hidden until it is reactivated")
         self.assertEqual(self.post("reactivate", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(self.get("", "/api/public"), [{"by": "bob", "session": shared}])
         self.assertEqual(self.get(bob), 401, "Its devices sign in again")
         self.assertEqual(self.post("reset", {"code": code, "password": PASSWORD})[0], 403)
         self.assertEqual(self.get(self.sign_in()[1])["seances"], [shared])

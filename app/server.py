@@ -9,6 +9,7 @@ import sqlite3
 import sys
 import threading
 import time
+import unicodedata
 import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -59,6 +60,8 @@ REGISTRATION = os.environ.get("APNEA_DECK_REGISTRATION", "").strip().lower() or 
 # Anyone can register, so an ordinary account cannot fill the disk
 MAX_ACCOUNTS, ACCOUNT_ITEMS, ACCOUNT_BYTES = 200, 500, 20_000_000
 REGISTRATIONS_PER_HOUR = 20
+# Names of a person, and messages of the administrator
+NAME_LENGTH, SUBJECT_LENGTH, MESSAGE_LENGTH = 40, 120, 5000
 FAILURES, FAILURE_WINDOW = 5, 300
 DAY = 86400
 SESSION_DAYS, RESET_DAYS = 180, 1
@@ -146,6 +149,13 @@ COMMIT;""")
         if "disabled" not in [column[1] for column in db.execute("PRAGMA table_info(accounts)")]:
             # A deactivated account also has active=0, so that earlier versions refuse it too
             db.execute("ALTER TABLE accounts ADD COLUMN disabled INTEGER NOT NULL DEFAULT 0")
+        if "first" not in [column[1] for column in db.execute("PRAGMA table_info(accounts)")]:
+            # Optional names of the person, seen only by them and the administrators
+            db.execute("ALTER TABLE accounts ADD COLUMN first TEXT NOT NULL DEFAULT ''")
+            db.execute("ALTER TABLE accounts ADD COLUMN last TEXT NOT NULL DEFAULT ''")
+        if "messages" not in [column[1] for column in db.execute("PRAGMA table_info(emails)")]:
+            # Whether the person agreed to receive the messages of the administrator
+            db.execute("ALTER TABLE emails ADD COLUMN messages INTEGER NOT NULL DEFAULT 0")
         db.execute("CREATE INDEX IF NOT EXISTS items_public ON items(updated) WHERE public=1")
         if ACCOUNTS:
             claim_shared(db)
@@ -213,6 +223,17 @@ def check_password(name, password, stored):
 def text(body, field, longest=200):
     value = body.get(field)
     if not isinstance(value, str) or not 0 < len(value) <= longest:
+        raise ValueError
+    return value
+
+
+def one_line(body, field, longest):
+    """A text without line breaks or control characters, which can be empty."""
+    value = body.get(field)
+    if not isinstance(value, str) or any(unicodedata.category(c) in ("Cc", "Cs", "Zl", "Zp") for c in value):
+        raise ValueError
+    value = " ".join(value.split())
+    if len(value) > longest:
         raise ValueError
     return value
 
@@ -327,7 +348,7 @@ def open_account(name, lang, password=None, address=None, subject=None):
             set_pending(db, account, address, lang, code)
         token = log_in(db, account) if active else None
         administrators = db.execute(
-            "SELECT e.address, e.lang FROM emails e JOIN accounts a ON a.n=e.account WHERE a.admin=1 AND e.address IS NOT NULL"
+            "SELECT e.address, e.lang FROM emails e JOIN accounts a ON a.n=e.account WHERE a.admin=1 AND a.active=1 AND e.address IS NOT NULL"
         ).fetchall()
     if address and may_confirm(account, address):
         mailer.send("ready" if active else "waiting", lang, address, name, "#mail=" + code)
@@ -498,8 +519,8 @@ def confirm_address(body):
 
 def read_address(account):
     with database() as db:
-        row = db.execute("SELECT address, pending FROM emails WHERE account=?", (account["id"],)).fetchone()
-    result = {"enabled": mailer.ENABLED, "address": row and row[0], "pending": row and row[1]}
+        row = db.execute("SELECT address, pending, messages FROM emails WHERE account=?", (account["id"],)).fetchone()
+    result = {"enabled": mailer.ENABLED, "address": row and row[0], "pending": row and row[1], "messages": bool(row and row[2])}
     return {**result, "failed": mailer.failed} if account["admin"] else result
 
 
@@ -533,6 +554,52 @@ def send_confirmation(account, address, body):
     return {"ok": True}
 
 
+def accept_messages(account, body):
+    """Whether the person wants the messages of the administrator. Deleting the address also forgets the answer."""
+    accepted = body.get("accepted")
+    if not isinstance(accepted, bool):
+        raise ValueError
+    with write_lock, database() as db:
+        if not db.execute("UPDATE emails SET messages=? WHERE account=?", (accepted, account["id"])).rowcount:
+            raise Refused(404, "No address")
+    return {"ok": True}
+
+
+def read_names(account):
+    with database() as db:
+        first, last = db.execute("SELECT first, last FROM accounts WHERE n=?", (account["id"],)).fetchone()
+    return {"first": first, "last": last}
+
+
+def change_names(account, body):
+    first, last = (one_line(body, field, NAME_LENGTH) for field in ("first", "last"))
+    with write_lock, database() as db:
+        db.execute("UPDATE accounts SET first=?, last=? WHERE n=?", (first, last, account["id"]))
+    return {"ok": True}
+
+
+def write_to(body):
+    """Send a message of the administrator, separately, to the chosen accounts that agreed to receive them."""
+    names, subject, message = body.get("names"), one_line(body, "subject", SUBJECT_LENGTH), text(body, "text", MESSAGE_LENGTH)
+    message = message.replace("\r\n", "\n").strip()
+    if any(unicodedata.category(c) in ("Cc", "Cs") and c not in "\n\t" for c in message):
+        raise ValueError
+    if not subject or not message or not isinstance(names, list) or not all(isinstance(name, str) for name in names):
+        raise ValueError
+    with database() as db:
+        # Whatever the page asks for, nobody else receives it
+        recipients = [(address, lang) for name, address, lang in db.execute(
+            "SELECT a.name, e.address, e.lang FROM accounts a JOIN emails e ON e.account=a.n "
+            "WHERE a.active=1 AND e.messages=1 AND e.address IS NOT NULL ORDER BY a.name"
+        ) if name in names]
+    if not recipients or not mailer.ENABLED:
+        raise Refused(404, "Nobody accepts messages")
+    refusal = mailer.broadcast(subject, message, recipients)
+    if refusal:
+        raise Refused(*refusal)
+    return {"ok": True, "total": len(recipients)}
+
+
 def send_test(account, body):
     """Sent while the administrator waits, to tell them whether the settings work."""
     address = read_address(account)["address"]
@@ -546,8 +613,12 @@ def send_test(account, body):
     return {"ok": True, "address": address}
 
 
-def manage(action, body):
-    """What the administrator can do with the other accounts."""
+def manage(account, action, body):
+    """What an administrator can do with the other accounts."""
+    administrator = account["id"]
+    if action == "promote":
+        # A borrowed phone is not enough to name an administrator
+        check_current(account, body)
     name, address = new_name(text(body, "name")), new_address(body) if action == "create" else None
     if action == "create" and address:
         with write_lock, database() as db:
@@ -559,15 +630,37 @@ def manage(action, body):
         # Not given to the administrator: only the owner of the address must be able to confirm it
         return {"sent": address}
     with write_lock, database() as db:
+        # Two administrators may be removing each other: the first one wins, so that one always remains
+        if not db.execute("SELECT 1 FROM accounts WHERE n=? AND admin=1 AND active=1", (administrator,)).fetchone():
+            raise Refused(403, "Request refused")
         if action == "create":
             return {"code": reset_code(db, add_account(db, name))}
-        # An administrator is only reset from the server
-        account = db.execute("SELECT n, active, disabled FROM accounts WHERE name=? AND admin=0", (name,)).fetchone()
+        if action in ("demote", "deactivate", "reactivate"):
+            kind = "n!=? AND admin>=?"
+            values = (name, administrator, action == "demote")
+        else:
+            # An administrator is only reset from the server
+            kind, values = "admin=0", (name,)
+        account = db.execute(f"SELECT n, active, disabled FROM accounts WHERE name=? AND {kind}", values).fetchone()
+        if action == "demote":
+            if not account:
+                raise Refused(404, "No such account")
+            db.execute("UPDATE accounts SET admin=0 WHERE n=?", (account[0],))
+            return {"ok": True}
         state = account and ("active" if account[1] else "disabled" if account[2] else "waiting")
-        if state != {"link": "active", "deactivate": "active", "reactivate": "disabled"}.get(action, "waiting"):
+        if state != {"link": "active", "promote": "active", "deactivate": "active", "reactivate": "disabled"}.get(action, "waiting"):
             raise Refused(404, "No such account")
         if action == "link":
             return {"code": reset_code(db, account[0])}
+        if action == "promote":
+            if not db.execute(
+                "SELECT 1 FROM accounts WHERE n=? AND (password IS NOT NULL OR n IN (SELECT account FROM identities))", (account[0],)
+            ).fetchone():
+                # Their first link stops working below, and nobody could give them another one
+                raise Refused(409, "This person has not chosen a password yet")
+            db.execute("UPDATE accounts SET admin=1, reset=NULL, reset_until=NULL WHERE n=?", (account[0],))
+            db.execute("UPDATE emails SET reset=NULL, reset_until=NULL WHERE account=?", (account[0],))
+            return {"ok": True}
         if action == "deactivate":
             # Nothing is erased, but every device is signed out and no link works any more
             db.execute("UPDATE accounts SET active=0, disabled=1, reset=NULL, reset_until=NULL WHERE n=?", (account[0],))
@@ -758,6 +851,8 @@ def create_admin(name):
             sys.exit("This name already belongs to an ordinary account. Choose another one.")
         if account:
             number = account[0]
+            # Whoever manages the server has the last word, even if another administrator deactivated them
+            db.execute("UPDATE accounts SET active=1, disabled=0 WHERE n=?", (number,))
         else:
             number = add_account(db, name, admin=True)
             claim_shared(db)
@@ -789,7 +884,7 @@ def read_public(reader, admin):
     with database() as db:
         for content, name, hidden in db.execute(
             "SELECT i.content, a.name, i.hidden FROM items i JOIN accounts a ON a.n=i.owner "
-            "WHERE i.kind='seances' AND i.public=1 AND i.owner!=? AND i.hidden<=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
+            "WHERE i.kind='seances' AND i.public=1 AND a.active=1 AND i.owner!=? AND i.hidden<=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
             (reader, admin, PUBLIC_ITEMS),
         ):
             size += len(content.encode())
@@ -809,7 +904,7 @@ def read_templates(reader, admin=False):
     with database() as db:
         for kind, content in db.execute(
             "SELECT i.kind, i.content FROM items i JOIN accounts a ON a.n=i.owner "
-            "WHERE i.kind IN (?,?) AND i.public=1 AND a.admin=1 AND i.owner!=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
+            "WHERE i.kind IN (?,?) AND i.public=1 AND a.admin=1 AND a.active=1 AND i.owner!=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
             (*TEMPLATE_KINDS, reader, PUBLIC_ITEMS),
         ):
             size += len(content.encode())
@@ -872,18 +967,21 @@ def check_quota(db, owner, content, new):
 
 
 def write(owner, kind, item_id, content, public=False):
-    """Store an item. A content of None deletes it. The previous version is kept."""
+    """Store an item. A content of None deletes it. The previous version is kept.
+    With public=None, an item that was public stays so, and a new one is not."""
     now = datetime.now(timezone.utc).isoformat(timespec="seconds")
     with write_lock, database() as db:
         previous = db.execute(
-            "SELECT n, content, updated FROM items WHERE owner=? AND kind=? AND id=?", (owner, kind, item_id)
+            "SELECT n, content, updated, public FROM items WHERE owner=? AND kind=? AND id=?", (owner, kind, item_id)
         ).fetchone()
+        if public is None:
+            public = bool(previous and previous[3])
         if previous:
             if previous[1] == content:
                 return
             if content is not None:
                 check_quota(db, owner, content, False)
-            db.execute("INSERT INTO revisions(item, content, updated) VALUES(?,?,?)", previous)
+            db.execute("INSERT INTO revisions(item, content, updated) VALUES(?,?,?)", previous[:3])
             db.execute(
                 "DELETE FROM revisions WHERE item=? AND n NOT IN "
                 "(SELECT n FROM revisions WHERE item=? ORDER BY n DESC LIMIT ?)",
@@ -1013,13 +1111,23 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(403, {"error": "Request refused"})
                 with database() as db:
                     rows = db.execute(
-                        "SELECT a.name, a.admin, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL, a.disabled "
+                        "SELECT a.name, a.admin, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL, a.disabled, "
+                        "a.first, a.last, a.created, a.active AND e.address IS NOT NULL AND e.messages "
                         "FROM accounts a LEFT JOIN emails e ON e.account=a.n ORDER BY a.disabled, a.active, a.name"
                     ).fetchall()
                 return self.reply(200, [
-                    {"name": n, "admin": bool(a), "active": bool(v), "email": e, "confirmed": bool(c), "disabled": bool(d)}
-                    for n, a, v, e, c, d in rows
+                    {"name": n, "admin": bool(a), "active": bool(v), "email": e, "confirmed": bool(c), "disabled": bool(d),
+                     "first": first, "last": last, "created": created, "messages": bool(messages)}
+                    for n, a, v, e, c, d, first, last, created, messages in rows
                 ])
+            if path == "/api/names" and ACCOUNTS:
+                account = self.account()
+                return self.reply(200, read_names(account)) if account else self.reply(401, SIGN_IN)
+            if path == "/api/messages" and ACCOUNTS:
+                account = self.account()
+                if not account or not account["admin"]:
+                    return self.reply(403, {"error": "Request refused"})
+                return self.reply(200, mailer.progress)
             if path == "/api/email" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_address(account)) if account else self.reply(401, SIGN_IN)
@@ -1107,6 +1215,12 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, change_address(account, body))
             if action == "resend":
                 return self.reply(200, send_again(account, body))
+            if action == "messages":
+                return self.reply(200, accept_messages(account, body))
+            if action == "names":
+                return self.reply(200, change_names(account, body))
+            if action == "write" and account["admin"]:
+                return self.reply(200, write_to(body))
             if action == "testmail" and account["admin"]:
                 return self.reply(200, send_test(account, body))
             if action == "hide" and account["admin"]:
@@ -1121,8 +1235,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, change_sheet(body))
             if action == "goalstext" and account["admin"]:
                 return self.reply(200, change_goals_text(body))
-            if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate") and account["admin"]:
-                return self.reply(200, manage(action, body))
+            if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote") and account["admin"]:
+                return self.reply(200, manage(account, action, body))
             self.reply(403, {"error": "Request refused"})
         except Refused as error:
             self.reply(error.status, {"error": str(error)})
@@ -1166,7 +1280,10 @@ class Handler(BaseHTTPRequestHandler):
                 if ACCOUNTS and target[1] == "seances":
                     public = item.get("public") is True
                 elif ACCOUNTS and target[1] in TEMPLATE_KINDS:
-                    public = account["admin"] and item.get("commun") is True
+                    public = item.get("commun") is True
+                    if public and not account["admin"]:
+                        # Offered before they stopped being an administrator: back with their rights
+                        public = None
             write(owner, target[1], target[2], content, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):

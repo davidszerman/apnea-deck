@@ -1087,7 +1087,84 @@ def mails():
             assert mail.next()[1] == "Essai d'envoi d'Apnea Deck"
             shot(david, "manage")
 
+            # Bob gives a name and agrees to messages. Nothing of it stays on the phone
+            ready(bob, url)
+            bob.click("text=Sign in")
+            bob.fill("#nom", "bob")
+            bob.fill("#mdp-password", "bob's password")
+            bob.click("button[type=submit]")
+            bob.wait_for_selector("text=Without an account", state="detached")
+            open_account(bob, "bob")
+            bob.click("text=First and last name")
+            bob.fill("#first", "Zoé")
+            bob.fill("#last", "Exemple")
+            bob.click("text=Save")
+            bob.wait_for_selector("text=Saved.")
+            shot(bob, "names")
+            step_back(bob)
+            bob.click("button:text-is('E-mail address')")
+            assert not bob.is_checked("text=Receive messages from the administrator")
+            bob.click("text=Receive messages from the administrator")
+            bob.wait_for_selector("text=Saved.")
+            shot(bob, "messages-choice")
+            assert "Exemple" not in bob.evaluate("JSON.stringify(localStorage)")
+
+            # The administrator writes to those who agreed
+            step_back(david)
+            david.click("text=Gérer les comptes")
+            david.fill("#cherche-compte", "zoe exem")
+            assert david.locator(".carte h3").all_inner_texts() == ["bob"], "Accents and capitals do not matter"
+            david.fill("#cherche-compte", "")
+            david.select_option("#etat-compte", "attente")
+            david.wait_for_selector("text=Aucun compte trouvé.")
+            david.select_option("#etat-compte", "")
+            assert david.locator(".carte h3").all_inner_texts() == ["bob", "carol", "david", "eve"]
+            shot(david, "manage-list")
+            david.set_viewport_size({"width": 320, "height": 640})
+            assert david.evaluate("document.documentElement.scrollWidth") <= 320, "No sideways scrolling on a narrow phone"
+            david.set_viewport_size({"width": 384, "height": 800})
+            david.click("text=Écrire un message")
+            david.click("button:text-is('Envoyer')")
+            david.wait_for_selector("text=Choisissez au moins une personne")
+            assert david.locator("label.coche").count() == 1, "Only Bob agreed"
+            david.click("label.coche")
+            david.fill("#objet", "Piscine fermée")
+            david.fill("#message", "Pas de séance mardi.")
+            step_back(david)
+            david.click("text=Écrire un message")
+            assert david.input_value("#objet") == "Piscine fermée", "An unfinished message is kept"
+            shot(david, "write")
+            david.click("button:text-is('Envoyer')")
+            david.click("text=Envoyer à 1 personne, sûr ?")
+            david.wait_for_selector("text=1 envoyés, 0 en échec.")
+            recipient, subject, text = mail.next()
+            assert (recipient, subject) == ("bob@example.org", "Piscine fermée") and "You receive this message" in text
+            assert "Piscine" not in david.evaluate("JSON.stringify(localStorage)")
+            step_back(david)
+
+            # Another administrator
+            row = david.locator(".carte", has_text="bob@example.org")
+            row.locator("text=Nommer administrateur").click()
+            david.fill("#mdp-current", "wrong password")
+            david.click("button[type=submit]")
+            david.wait_for_selector("text=Mot de passe incorrect.")
+            shot(david, "name-administrator")
+            david.fill("#mdp-current", "david's password")
+            david.click("button[type=submit]")
+            david.wait_for_selector(".carte:has-text('bob') >> text=Administrateur")
+            ready(bob, url)
+            open_account(bob, "bob")
+            bob.click("text=Manage accounts")
+            bob.wait_for_selector(".carte:has-text('david') >> text=Remove administrator rights")
+            assert bob.locator(".carte", has_text="bob@example.org").locator("button").count() == 0, "Nothing on oneself"
+            row.locator("text=Retirer les droits").click()
+            david.click("text=Droits retirés, sûr ?")
+            david.wait_for_selector(".carte:has-text('bob') >> text=Nommer administrateur")
+            row.locator("text=Désactiver").click()
+            david.wait_for_selector("text=Ses séances publiques seront cachées")
+
             # Forgotten password, then the address is deleted
+            bob = phone("en-GB")
             ready(bob, url)
             bob.click("text=Sign in")
             bob.click("text=Forgotten password?")
