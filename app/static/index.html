@@ -33,8 +33,8 @@ label{display:block;font-weight:700;margin:12px 0}label>*{margin-top:4px;font-we
 label.coche{display:flex;gap:10px;align-items:center}label.coche input{width:26px;min-height:26px;margin:0;flex:none}
 :focus-visible{outline:4px solid var(--eau);outline-offset:2px}
 .page{max-width:640px;margin:auto;padding:0 16px 48px}
-.deux{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.pile{display:grid;gap:10px;margin:12px 0}.trois{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;gap:8px;margin:12px 0}.trois button{padding:8px 4px}.page>h3{margin-top:18px}
-.ligne{display:grid;grid-template-columns:1fr auto;gap:8px}.ligne>button:first-child{text-align:left;font-size:19px}
+.deux{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:10px 0}.pile{display:grid;gap:10px;margin:12px 0}.trois{display:grid;grid-template-columns:1fr 1.15fr 1.35fr;gap:8px;margin:12px 0}.trois button{padding:8px 4px}.page>h3,[data-zone]>h3{margin-top:18px}
+.ligne{display:grid;grid-template-columns:1fr auto;gap:8px}.ligne>button:first-child{text-align:left;font-size:19px}.exrang>button:first-child{font-size:18px}.etoile{width:56px;padding:0;display:grid;place-items:center}.etoile svg{width:28px;height:28px;fill:none;stroke:currentColor;stroke-width:2;stroke-linejoin:round}.etoile .pleine{fill:currentColor}
 .carte{border-top:2px solid var(--encre);padding:12px 0}.exo{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:start}.exo>div:first-child{position:relative}.exo .estime{position:relative;z-index:1}.ouvre{background:none;padding:0;min-height:0;text-align:left;font-weight:800;overflow-wrap:anywhere;text-decoration:underline;text-underline-offset:4px;text-decoration-thickness:2px;margin-bottom:4px}.ouvre::after{content:"";position:absolute;inset:-12px 0}.fleches{display:flex;gap:8px;min-width:104px;justify-content:flex-end}.fleches button{width:48px;padding:0}summary small{margin:4px 0 0 22px;overflow-wrap:anywhere}.carte.passe h3{text-decoration:line-through;opacity:.6}.carte.cours{background:var(--pale);margin:0 -16px;padding:12px 16px}
 .pas{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;margin:12px 0}.pas>b{flex:1 1 120px}.pas>div{display:grid;grid-template-columns:54px 78px 54px;gap:8px}.pas button{min-height:56px;padding:0;font-size:26px}.pas input{min-height:56px;padding:8px 4px;text-align:center}
 .buts{overflow-wrap:anywhere;border-left:6px solid var(--eau);padding:2px 0 2px 12px;margin:12px 0}.buts h3{margin-top:8px}.corps .buts ul,.buts ul{margin:6px 0;padding:0;list-style:none;font-size:18px}.corps .buts li{margin-bottom:4px}#buts{scroll-margin-bottom:110px}.niv{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin:6px 0 12px}.niv label.coche{margin:0;min-height:52px;padding:8px 10px;background:var(--pale);border-radius:10px;font-weight:700}.niv input{margin:0}
@@ -103,6 +103,7 @@ const sur=(txt,f)=>e=>{const b=e.currentTarget;if(b.dataset.ok){f();return}const
 /* ---------- langue ----------
  Les textes sont écrits en français dans le code. EN donne leur traduction, {0} et {1} sont remplacés. */
 const EN={
+"Favoris":"Favourites","Récents":"Recent","Ajouter aux favoris":"Add to favourites","Retirer des favoris":"Remove from favourites",
 "Jamais utilisé":"Never used","Utilisé 1 fois":"Used once","Utilisé {0} fois":"Used {0} times","Utilisé moins de 5 fois":"Used less than 5 times","Dernière utilisation : {0}":"Last used: {0}","Compté depuis le {0}":"Counted since {0}","Ajouté le {0}":"Added on {0}","Trier":"Sort","Ordre habituel":"Usual order","Les plus utilisés d'abord":"Most used first","Les moins utilisés d'abord":"Least used first",
 "Bibliothèque":"Library","Réglages":"Settings","Prochaine séance":"Next session","Ouvrir":"Open","Administration":"Administration","Chercher un exercice":"Search for an exercise","Aucun exercice trouvé.":"No exercise found.","Créer ma première séance":"Create my first session","Partez d'un modèle, adaptez-le à votre groupe, puis suivez la séance au bord du bassin.":"Start from a template, adapt it to your group, then follow the session at the poolside.","Présentation":"Layout","Trois onglets":"Three tabs","Mode débutant":"Beginner mode","Mode débutant : les cycles et la bibliothèque sont cachés, rien n'est supprimé.":"Beginner mode: cycles and the library are hidden, nothing is deleted.","Tout afficher":"Show everything","Séance en cours. Touchez « Fin » pour la terminer.":"Session in progress. Tap “End” to finish it.","Bilans ({0})":"Debriefs ({0})","Aide":"Help","Exercices":"Exercises","Menu":"Menu","exporter, importer":"export, import",
 "Date (facultative)":"Date (optional)","À venir":"Upcoming","Date passée, à confirmer":"Date passed, to confirm","Sans date":"No date","Séances réalisées ({0})":"Completed sessions ({0})","Aujourd'hui":"Today","Demain":"Tomorrow","Faite : {0}":"Done: {0}","Marquer comme faite":"Mark as done","Remettre à faire":"Mark as not done","Voir le bilan":"View the debrief","Cette séance est prévue à une autre date : {0}.":"This session is planned for another date: {0}.",
@@ -457,7 +458,7 @@ Débriefing`;
 /* ---------- données ---------- */
 const cle="bassin-2";let DB=null;
 const neuf=()=>{let s=[];try{for(const t of JSON.parse(localStorage.getItem("bassin-1"))||[])try{const d=lire(t);delete d.net;s.push(d)}catch{}}catch{}
-return{seances:s,biblio:[],bilans:[],modeles:[],cycles:[],cours:null,moi:"",sync:{}}};
+return{seances:s,biblio:[],bilans:[],modeles:[],cycles:[],reperes:[],cours:null,moi:"",sync:{}}};
 try{DB=JSON.parse(localStorage.getItem(cle))}catch{}
 let memoire=true;const range=()=>{try{localStorage.setItem(cle,JSON.stringify(DB))}catch{memoire=false}};
 const garde=()=>{netteTout();range();clearTimeout(minuteur);minuteur=setTimeout(envoie,1500)};
@@ -515,7 +516,7 @@ const champ=(txt,p,t="input")=>h("label",{},txt,h(t,p));
 /* ---------- enregistrement en ligne ----------
  Seulement quand la page vient du serveur. Le téléphone garde toujours sa copie :
  on envoie ce qui a changé depuis le dernier échange, et on reçoit le reste à l'accueil. */
-const API=DEMO||location.protocol==="file:"?"":"/api",G=["seances","biblio","bilans","modeles","cycles"];let minuteur=0,envoi=false,encore=false,envois=0,etat="",recu=0;
+const API=DEMO||location.protocol==="file:"?"":"/api",G=["seances","biblio","bilans","modeles","cycles","reperes"];let minuteur=0,envoi=false,encore=false,envois=0,etat="",recu=0;
 const dit=t=>{etat=t;const e=$("sync");if(e)e.textContent=t};
 const attente=()=>{const o=[],vus=new Set();for(const g of G)for(const x of DB[g]){const k=g+"/"+x.id,j=JSON.stringify(x);vus.add(k);if(DB.sync[k]!==j)o.push([k,j])}for(const k in DB.sync)if(!vus.has(k))o.push([k,null]);return o};
 const envoie=async()=>{if(!API||!recu)return;const base=DB;if(envoi){encore=true;return}envoi=true;try{for(const[k,j]of attente()){const r=await fetch(API+"/"+k,{method:j===null?"DELETE":"PUT",headers:{"X-Apnea-Deck":"1","X-Apnea-Deck-Account":String(DB.compte?.id??""),"Content-Type":"application/json"},body:j===null?undefined:j});if(DB!==base)break;if(r.status===401||r.status===409){dehors(await r.json());break}if(!r.ok)throw r.status;envois++;if(j===null)delete DB.sync[k];else DB.sync[k]=j}range();if(recu&&DB===base)dit(_("Enregistré en ligne."))}catch{dit(_("Pas encore envoyé : gardé sur ce téléphone."))}envoi=false;if(encore){encore=false;envoie()}};
@@ -628,10 +629,12 @@ if(DB.compte&&DB.compte.id!==c?.id){if(!c){acces="non";recu=0;etat="";if(avant!=
 if(c&&!DB.compte){associe(d);change=true}
 if(c){DB.compte=c;sso=c.oidc?.name||"";DB.masquees=d.hidden||[]}DB.usages=d.uses;acces=c?"oui":"non";if(avant!==acces)change=true;
 for(const g of G){const l=new Map(DB[g].map(x=>[x.id,x]));for(const s of d[g]||[]){const k=g+"/"+s.id,j=JSON.stringify(s),a=l.get(s.id),ja=a&&JSON.stringify(a);if(ja===j){DB.sync[k]=j;continue}
+// Favourites chosen on this phone before it knew those of the account: they are joined
+if(a&&g==="reperes"&&!DB.sync[k]){const p=propreReperes(s);joint(a,p.fav,p.rec,true);DB.sync[k]=j;change=true;continue}
 // Imported while the server had another version, unknown to this phone: both are kept
 if(a&&DB.sync[k]===IMPORTE){a.id=id();suffixe(g,a);DB[g].push(s);DB.sync[k]=j;change=true;continue}
 if(!a){if(DB.sync[k])continue;DB[g].push(s);DB.sync[k]=j;change=true}else if(DB.sync[k]===ja||!DB.sync[k]&&/^(type|modele)-/.test(s.id)){DB[g][DB[g].indexOf(a)]=s;DB.sync[k]=j;change=true}}
-DB[g]=DB[g].filter(x=>{const k=g+"/"+x.id;if(!suppr.has(k)||DB.sync[k]&&DB.sync[k]!==JSON.stringify(x))return true;delete DB.sync[k];change=true;return false})}
+DB[g]=DB[g].filter(x=>{const k=g+"/"+x.id;if(g==="reperes"||!suppr.has(k)||DB.sync[k]&&DB.sync[k]!==JSON.stringify(x))return true;delete DB.sync[k];change=true;return false})}
 recu=1;range();dit(_("Enregistré en ligne."));if(change)redessine();envoie();recoitPub();recoitCom();if(c&&!(Date.now()-DB.vu<864e5))demande("renew",{}).then(r=>{if(r.ok){DB.vu=Date.now();range()}}).catch(()=>{})}catch{dit(_("Pas de connexion : tout reste sur ce téléphone."))}};
 const demande=(action,corps)=>fetch(API+"/account/"+action,{method:"POST",headers:{"X-Apnea-Deck":"1","Content-Type":"application/json"},body:JSON.stringify({...corps,lang:langue()})});
 addEventListener("online",()=>recu?envoie():recoit());
@@ -788,7 +791,7 @@ const exemples=()=>{const enc="Demo instructor",S=(t,n,titre,o)=>({...fourniDe(t
 s=[S(M2_EN,1,"Relaxation and static 1",{date:auj(-7),faite:auj(-7)}),S(M1_EN,2,"Turns and hypercapnia",{date:auj(3)}),S(M2_EN,3,"Relaxation and static 2",{date:auj(10)})],a=s[0],t0=new Date(a.date+"T"+a.debut).getTime();let q=t0;
 const et=a.ex.map(e=>{const m=mise(a,e),min=e.min+m,pd=q,pf=q+=min*6e4;return{...copie(e),min,mep:m,id:id(),st:"fait",pd,pf,pmin:min,rd:pd,rf:pf}});
 Object.assign(et.find(e=>e.nom==="Static with a buddy"),{st:"modifie",fait:"3 breath-holds instead of 4, to keep time for feedback."});
-return{seances:s,biblio:[],modeles:[],cours:null,moi:enc,sync:{},lang:"en",demo:jourDemo(),
+return{seances:s,biblio:[],modeles:[],reperes:[],cours:null,moi:enc,sync:{},lang:"en",demo:jourDemo(),
 bilans:[{id:"demo-4",src:a.id,titre:a.titre,disc:a.disc,enc,t0,fin:t0+creneau(a)*6e4,reelFin:q,k:et.length-1,note:"Calm group, clear signals between buddies. Allow more time for the warm-up.",et}],
 cycles:[{id:"demo-5",titre:"Relaxation and technique",but:"Be relaxed in static and clean in turns",seances:s.map(x=>({s:x.id,t:t0}))}]}};
 const videDemo=()=>{oublieChrono();P=[];DB=exemples();range();filtre="";vue="auto";menu="onglets";try{localStorage.removeItem(cleVue);localStorage.removeItem(cleMenu)}catch{}applique()};
@@ -863,7 +866,7 @@ const modeleVide=v=>({id:id(),disc:v,titre:_("Séance "+v),note:"",debut:"21:00"
 const nouveauModele=()=>pageDans("biblio",_("Nouvelle séance modèle"),modeles,h("p",{},_("Quel type de séance ?")),h("div",{cls:"pile"},Object.keys(DISC).map(v=>B(_("Apnée "+v),()=>{const m=modeleVide(v);DB.modeles.push(m);garde();edite(m)},"fort"))));
 const depart=(v,c)=>{const l=(t,x)=>x.length>0&&[h("h3",{},t),h("div",{cls:"pile"},x.map(m=>B([m.titre,h("small",{},_("{0} min d'exercices",total(m))),vueUsage("modeles",m)||""],()=>cree(m,c))))],f=x=>trieUsage("modeles",x.filter(m=>discipline(m)===v&&!masque(m)));
 page(_("Séance "+v),()=>nouvelle(c),B(_("Séance vide"),()=>{const s={...modeleVide(v),enc:DB.moi||""};DB.seances.push(s);if(c)dansCycle(c,s);garde();edite(s)},"fort"),
-h("h2",{},_("Partir d'un modèle")),h("p",{},AVERTI()),choixTri("modeles",[...DB.modeles,...communsDe("modeles")],()=>{const y=scrollY;depart(v,c);scrollTo(0,y)}),l(_("Les miens"),f(DB.modeles)),l(_("Communs"),f(communsDe("modeles"))))};
+h("h2",{},_("Partir d'un modèle")),h("p",{},AVERTI()),choixTri("modeles",[...DB.modeles,...communsDe("modeles")],()=>surPlace(()=>depart(v,c))),l(_("Les miens"),f(DB.modeles)),l(_("Communs"),f(communsDe("modeles"))))};
 const AVERTI=()=>_("Un modèle ne connaît pas votre groupe : relisez-le et adaptez-le avant de l'utiliser.");
 const pris=e=>({id:id(),nom:e.nom,cat:e.cat,min:e.min,...(e.mep!=null?{mep:e.mep}:{}),lignes:[...e.lignes],ch:copie(e.ch??null)});
 // Un modèle ne garde pas le nom de l'encadrant : l'administrateur peut le proposer à tous.
@@ -871,7 +874,23 @@ const modeleDe=s=>({id:id(),disc:discipline(s),titre:s.titre,note:s.note||"",deb
 const cree=(m,c)=>{const s={...modeleDe(m),enc:DB.moi||"",issu:issuDe("modeles",m)};DB.seances.push(s);if(c)dansCycle(c,s);garde();edite(s)};
 const garder=(s,issu)=>{const m={...modeleDe(s),...(issu?{issu}:{})};DB.modeles.push(m);garde();edite(m)};
 const modeles=()=>{const l=(t,x,f)=>x.length>0&&[h("h2",{},t),h("div",{cls:"pile"},x.map(m=>B([m.titre,h("small",{},[_(DISC[discipline(m)]),_("{0} min d'exercices",total(m)),...marques(m)].join(", ")),vueUsage("modeles",m)||""],()=>f(m))))],gere=peutGerer(),change=gere?communsDe("modeles").filter(seanceAComparer):[],partis=gere?[...MOD().filter(m=>communs.seances[m.id]?.supprime),...communs.partis.modeles]:[],msg=h("p",{cls:"avis",role:"status"}),vus=communsDe("modeles").filter(m=>!masque(m)||gere);
-page(_("Bibliothèque"),accueil,choixBib("Séances modèles"),B(_("+ Nouvelle séance modèle"),nouveauModele,"fort"),h("p",{},_("Ou ouvrez une séance, touchez « ⋯ », puis « Enregistrer comme modèle ».")),change.length>0&&h("div",{id:"changes",cls:"carte"},h("p",{cls:"alerte"},_("Le texte fourni a changé depuis votre modification.")),h("div",{cls:"pile"},change.map(m=>B(m.titre,()=>voirModele(m))))),choixTri("modeles",[...DB.modeles,...vus],modeles),l(_("Les miens"),trieUsage("modeles",DB.modeles),edite),l(_("Communs"),trieUsage("modeles",vus),voirModele),partis.length>0&&h("details",{cls:"fed"},h("summary",{},_("Modèles supprimés ({0})",partis.length)),msg,partis.map(m=>h("div",{cls:"carte"},h("h3",{},m.titre),B(_("Rétablir pour tous"),()=>m.ajoute?envoieCommun({action:"restore",kind:"modeles",id:m.id},msg,modeles):envoieSeance({id:m.id,deleted:false},msg,modeles))))));onglets("biblio",modeles);listeIci()};
+page(_("Bibliothèque"),accueil,choixBib("Séances modèles"),B(_("+ Nouvelle séance modèle"),nouveauModele,"fort"),h("p",{},_("Ou ouvrez une séance, touchez « ⋯ », puis « Enregistrer comme modèle ».")),change.length>0&&h("div",{id:"changes",cls:"carte"},h("p",{cls:"alerte"},_("Le texte fourni a changé depuis votre modification.")),h("div",{cls:"pile"},change.map(m=>B(m.titre,()=>voirModele(m))))),choixTri("modeles",[...DB.modeles,...vus],()=>surPlace(modeles)),l(_("Les miens"),trieUsage("modeles",DB.modeles),edite),l(_("Communs"),trieUsage("modeles",vus),voirModele),partis.length>0&&h("details",{cls:"fed"},h("summary",{},_("Modèles supprimés ({0})",partis.length)),msg,partis.map(m=>h("div",{cls:"carte"},h("h3",{},m.titre),B(_("Rétablir pour tous"),()=>m.ajoute?envoieCommun({action:"restore",kind:"modeles",id:m.id},msg,modeles):envoieSeance({id:m.id,deleted:false},msg,modeles))))));onglets("biblio",modeles);listeIci()};
+/* ---------- favourite and recent exercises ----------
+ One small item for each account, in DB.reperes: {id:"moi", fav:[...], rec:[...]}, with the identifiers of the exercises only. rec has the most recent first.
+ More recent ones are kept than shown: a favourite, a hidden or a deleted one is skipped, and the next takes its place.
+ An identifier finds one's own exercise first, then the shared one, so it still works when the exercise is moved.
+ "m/": one's own copy of a provided exercise, which has the same identifier. */
+const RECENTS=5,RECMAX=30,FAVMAX=300,refEx=e=>(/^type-\d+$/.test(e.id)&&DB.biblio.includes(e)?"m/":"")+e.id;
+const propreReperes=x=>{const L=(l,n)=>[...new Set((Array.isArray(l)?l:[]).filter(v=>typeof v==="string"&&/^(m\/)?[a-z0-9-]{1,40}$/.test(v)))].slice(0,n);return{fav:L(x?.fav,FAVMAX),rec:L(x?.rec,RECMAX)}};
+const reperes=()=>propreReperes(DB.reperes.find(x=>x.id==="moi"));
+const noteReperes=(fav,rec)=>{const n={id:"moi",...propreReperes({fav,rec})},i=DB.reperes.findIndex(x=>x.id==="moi");if(i<0)DB.reperes.push(n);else DB.reperes[i]=n};
+// Adds other favourites and recent ones to item a, before its own or after them
+const joint=(a,fav,rec,avant)=>{const p=propreReperes(a),u=(x,y)=>avant?[...y,...x]:[...x,...y];Object.assign(a,propreReperes({fav:u(p.fav,fav),rec:u(p.rec,rec)}))};
+const noteRecent=e=>{const{fav,rec}=reperes(),i=refEx(e);noteReperes(fav,[i,...rec.filter(x=>x!==i)])};
+// An exercise that is moved to or from the shared ones may get another identifier
+const renomme=(a,b)=>{const{fav,rec}=reperes(),n=l=>l.map(x=>x===a?b:x);if(a!==b&&[...fav,...rec].includes(a))noteReperes(n(fav),n(rec))};
+const etoile=(e,bascule)=>{const i=refEx(e),oui=reperes().fav.includes(i),b=h("button",{type:"button",cls:"etoile","data-ref":i,"aria-label":_(oui?"Retirer des favoris":"Ajouter aux favoris")+(langue()==="en"?": ":"\u00a0: ")+e.nom,onclick:x=>{const{fav,rec}=reperes();noteReperes(oui?fav.filter(y=>y!==i):[...fav,i],rec);garde();bascule(x.currentTarget)}});
+b.innerHTML=`<svg viewBox="0 0 24 24" aria-hidden="true"${oui?' class="pleine"':""}><path d="M12 2.8l2.8 5.9 6.4.8-4.7 4.4 1.2 6.4-5.7-3.1-5.7 3.1 1.2-6.4-4.7-4.4 6.4-.8z"/></svg>`;return b};
 /* ---------- use count ----------
  issu, on what was made from an exercise or a template: "m/biblio/id" for one's own content, "c/biblio/id" for what is shared. Only a direct choice has it.
  The server counts each copy once, by its own id, and gives the totals back: DB.usages for one's own, communs.usages for what is shared, or DB.usages.shared without accounts.
@@ -888,6 +907,8 @@ const vueUsage=(g,x)=>{const t=txtUsage(g,x);return t&&h("small",{cls:"usage"},t
 // tri: "" usual order, "plus" most used first, "moins" least used first. Equal totals keep the usual order.
 let tri="";
 const trieUsage=(g,l)=>{if(!tri)return l;const n=new Map(l.map(x=>[x,usage(g,x)?.n??0]));return[...l].sort((a,b)=>tri==="plus"?n.get(b)-n.get(a):n.get(a)-n.get(b))};
+// In a wide window, the list scrolls by itself
+const surPlace=f=>{const p=()=>$("app").querySelector(".page"),y=scrollY,y1=p().scrollTop;f();scrollTo(0,y);p().scrollTop=y1;$("tri")?.focus({preventScroll:true})};
 const choixTri=(g,l,suite)=>{const d=l.map(x=>usage(g,x)?.depuis).find(Boolean);if(!d)return false;return h("div",{},h("label",{},_("Trier"),h("select",{id:"tri",onchange:e=>{tri=e.target.value;suite()}},[["","Ordre habituel"],["plus","Les plus utilisés d'abord"],["moins","Les moins utilisés d'abord"]].map(([v,t])=>h("option",{value:v,selected:v===tri},_(t))))),h("small",{},_("Compté depuis le {0}",date1(d))))};
 const marques=x=>[x.ajoute&&_("ajouté aux communs"),peutGerer()&&x.change&&_("modifié"),masque(x)&&_("masqué")].filter(Boolean);
 const voirModele=m=>{pageDans("biblio",m.titre,modeles,h("p",{},[_(DISC[discipline(m)]),m.note,_("{0} min d'exercices",total(m)),...marques(m)].filter(Boolean).join(", ")),vueUsage("modeles",m),h("p",{cls:"alerte"},AVERTI()),vueButs(m),
@@ -903,14 +924,14 @@ const d=await r.json();await recoitCom();suite(d)}catch{echec("Impossible pour l
 const aPartager=(g,x)=>{if(g==="biblio")return{...pris(x),id:x.id,net:1,pour:pour(x)};const{voix,bips,...m}=modeleDe(x);return{...m,id:x.id}};
 const annonce=t=>{const e=document.querySelector(".page h2");e?.before(h("p",{cls:"avis",role:"status"},_(t)))};
 const metCommun=async(g,x,m,suite)=>{if(!await toutEnvoye().catch(()=>false)){m.textContent=_("Vos derniers changements ne sont pas encore envoyés. Réessayez avec du réseau.");return}
-await envoieCommun({action:"add",kind:g,id:x.id,item:aPartager(g,x),move:true},m,()=>{DB[g]=DB[g].filter(y=>y.id!==x.id);delete DB.sync[g+"/"+x.id];range();suite();annonce("C'est fait : déplacé dans « Communs ».")})};
+await envoieCommun({action:"add",kind:g,id:x.id,item:aPartager(g,x),move:true},m,d=>{DB[g]=DB[g].filter(y=>y.id!==x.id);delete DB.sync[g+"/"+x.id];if(g==="biblio"){renomme("m/"+x.id,d.id);renomme(x.id,d.id)}garde();suite();annonce("C'est fait : déplacé dans « Communs ».")})};
 const changeCommun=(g,x,retour,suite,depart=x)=>{if(g==="biblio")return exo(copie(depart),retour,(y,m)=>envoieCommun({action:"change",kind:g,id:x.id,v:x.v,item:aPartager(g,{...y,id:x.id})},m,suite),null,true,null,{commun:x});
 edite({...aPartager(g,depart),id:id(),brouillon:{m:x,avant:aPartager(g,x),commun:true}})};
 // An earlier version opens in the form: its safety instructions are compared before it is saved
 const versionsCommun=(g,x,retour,suite)=>{const ici=()=>versionsCommun(g,x,retour,suite);return liste(_("Versions précédentes"),retour,"/shared/"+g+"/"+x.id,_("Aucune version précédente."),v=>B([instant(v.saved),h("small",{},nomDe(g,v.item))],()=>page(instant(v.saved),ici,h("h3",{},nomDe(g,v.item)),detail(g,v.item),
 h("p",{},_("La version actuelle est gardée dans la liste.")),B(_("Reprendre cette version"),()=>changeCommun(g,x,ici,suite,nette(g,copie(v.item))),"fort"))))};
 const gereAjoute=(g,x,retour,suite)=>{if(!peutGerer())return false;const m=h("p",{cls:"avis",role:"status"}),corps=action=>({action,kind:g,id:x.id,v:x.v});
-return[B(_("Modifier pour tous"),()=>changeCommun(g,x,retour,suite)),cache(x,suite),B(_("Retirer des communs"),sur(_("Sûr ?"),()=>envoieCommun(corps("take"),m,d=>{DB[g].push({...aPartager(g,x),id:d.id});garde();suite();annonce("Remis dans « Les miens ».")}))),
+return[B(_("Modifier pour tous"),()=>changeCommun(g,x,retour,suite)),cache(x,suite),B(_("Retirer des communs"),sur(_("Sûr ?"),()=>envoieCommun(corps("take"),m,d=>{DB[g].push({...aPartager(g,x),id:d.id});if(g==="biblio")renomme(x.id,d.id);garde();suite();annonce("Remis dans « Les miens ».")}))),
 enLigne()&&B(_("Versions précédentes"),()=>versionsCommun(g,x,retour,suite)),B(_("Supprimer pour tous"),sur(_("Disparaît pour tous, sûr ?"),()=>envoieCommun(corps("delete"),m,suite))),m]};
 /* ---------- provided exercises, changed by the administrator ----------
  duo: an exercise in both languages, {cat, min, mep, pour, ch, fr:{nom, lignes}, en:{nom, lignes}}. This is what the server stores.
@@ -1077,10 +1098,12 @@ et:L(x.et,2000,e=>({...un({...e,min:Math.min(600,e.min)}),st:e.st in NOMS||["cou
 // What makes two items the same: everything but the ids of their parts, and the links between items
 const empreinte=(g,x)=>g==="cycles"?JSON.stringify([x.titre,x.but,x.niv,x.seances.map(l=>l.s)]):JSON.stringify(x,(k,v)=>k==="id"||k==="src"?undefined:v);
 const numero=t=>{let a=0xdeadbeef,b=0x41c6ce57;for(let i=0;i<t.length;i++){const c=t.charCodeAt(i);a=Math.imul(a^c,2654435761);b=Math.imul(b^c,1597334677)}a=Math.imul(a^a>>>16,2246822507)^Math.imul(b^b>>>13,3266489909);b=Math.imul(b^b>>>16,2246822507)^Math.imul(a^a>>>13,3266489909);return"i"+(a>>>0).toString(36)+(b>>>0).toString(36)};
+// The favourites of a file join those of this phone. vers gives the identifier of an exercise that arrives as a copy.
+const reperesDe=(l,vers)=>{const p=propreReperes((Array.isArray(l)?l:[]).find(x=>x?.id==="moi")),n=x=>x.map(vers);return{fav:n(p.fav),rec:n(p.rec)}};
 const compare=brut=>{let d;const faux=()=>{throw _("Ce fichier ne vient pas d'Apnea Deck ou est abîmé.")};try{d=JSON.parse(brut)}catch{faux()}
 if(d?.app!=="apnea-deck"||!Number.isInteger(d.format)||d.format<1)faux();if(d.format>FORMAT)throw _("Ce fichier vient d'une version plus récente. Rechargez l'application.");
-const o={ajouts:{},neufs:0,memes:0,copies:0},lien={},vers=s=>Object.hasOwn(lien,s)?lien[s]:s;
-for(const g of G){const l=new Map(),marque=new Map();try{for(const x of d[g]||[]){const z=propreItem(g,x);if(l.has(z.id))continue;
+const o={ajouts:{reperes:[]},neufs:0,memes:0,copies:0},lien={},exs={},vers=s=>Object.hasOwn(lien,s)?lien[s]:s;
+for(const g of G.filter(g=>g!=="reperes")){const l=new Map(),marque=new Map();try{for(const x of d[g]||[]){const z=propreItem(g,x);if(l.has(z.id))continue;
 // The id of a copy comes from the file as it is: a file imported before the conversion is still recognised
 marque.set(z.id,empreinte(g,z));l.set(z.id,propreItem(g,nette(g,z)))}}catch{faux()}
 o.ajouts[g]=[];const ici=new Map(DB[g].map(x=>[x.id,x]));
@@ -1090,12 +1113,14 @@ if(g==="cycles")m={...x,seances:x.seances.map(l=>({...l,s:vers(l.s)})).filter(l=
 if(!y){o.ajouts[g].push(m);o.neufs++;continue}
 try{const z=empreinte(g,propreItem(g,y));pareil=z===e||z===empreinte(g,m)}catch{}
 if(pareil){o.memes++;continue}
-const n=numero(g+x.id+marque.get(x.id));if(g==="seances")lien[x.id]=n;if(ici.has(n)){o.memes++;continue}
+const n=numero(g+x.id+marque.get(x.id));if(g==="seances")lien[x.id]=n;if(g==="biblio")exs[x.id]=exs["m/"+x.id]=n;if(ici.has(n)){o.memes++;continue}
 m={...m,id:n};suffixe(g,m);o.ajouts[g].push(m);o.copies++}}
+const a=reperes(),b={...a};o.reperes=reperesDe(d.reperes,i=>Object.hasOwn(exs,i)?exs[i]:i);joint(b,o.reperes.fav,o.reperes.rec);if(JSON.stringify(a)!==JSON.stringify(b))o.neufs++;else if(o.reperes.fav.length+o.reperes.rec.length)o.memes++;
 return o};
 const importeTout=o=>{const trop=()=>{throw _("Trop de données pour ce téléphone ou ce compte. Rien n'a été importé.")},taille=new TextEncoder(),l=G.flatMap(g=>o.ajouts[g]);
 if(G.reduce((a,g)=>a+DB[g].length,0)+nbSuppr+l.length>nbMax()||l.some(x=>taille.encode(JSON.stringify(x)).length>19e4))trop();
 const avant=JSON.stringify(DB);for(const g of G)for(const x of o.ajouts[g]){DB[g].push(x);DB.sync[g+"/"+x.id]=IMPORTE}
+const rep=reperes();joint(rep,o.reperes.fav,o.reperes.rec);if(rep.fav.length+rep.rec.length)noteReperes(rep.fav,rep.rec);
 try{localStorage.setItem(cle,JSON.stringify(DB))}catch{DB=JSON.parse(avant);trop()}
 // Nothing is sent before the server has said what it knows
 clearTimeout(minuteur);recu=0;accueil()};
@@ -1380,21 +1405,25 @@ h("p",{},_("Aperçu : pages A4 en paysage, le déroulé sur une page si possible
 // Hides what does not contain the words typed, accents aside. A folded group opens when something in it matches.
 const sansAccent=t=>t.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase();
 const cherche=ouv=>{const q=sansAccent(ouv.q||"").split(/\s+/).filter(Boolean);let vu=0;
-for(const p of document.querySelectorAll(".page .liste")){let n=0;for(const b of p.children){const t1=sansAccent([...b.childNodes].filter(x=>x.className!=="usage").map(x=>x.textContent).join(" ")),ok=q.every(m=>t1.includes(m));b.hidden=!ok;n+=ok}vu+=n;const t=p.previousElementSibling,d=p.closest("details");p.hidden=!n;if(d){d.hidden=!n;if(q.length)d.open=true;else d.open=ouv.has(d.dataset.fed)}else if(t?.tagName==="H3")t.hidden=!n}
+for(const p of document.querySelectorAll(".page .liste")){let n=0;for(const b of p.children){const t1=sansAccent([...b.firstChild.childNodes].filter(x=>x.className!=="usage").map(x=>x.textContent).join(" ")),ok=q.every(m=>t1.includes(m));b.hidden=!ok;n+=ok}vu+=n;const t=p.previousElementSibling,d=p.closest("details");p.hidden=!n;if(d){d.hidden=!n;if(q.length)d.open=true;else d.open=ouv.has(d.dataset.fed)}else if(t?.matches("h3,.court"))t.hidden=!n}
 $("vide").textContent=vu?"":_("Aucun exercice trouvé.")};
+// Draws the library again after a star, without moving the row that was touched
+const bascule=(b,titre,redessine)=>{const p=()=>$("app").querySelector(".page:has(.etoile)"),haut=b.getBoundingClientRect().top,y=scrollY,y1=p().scrollTop,ref=b.dataset.ref;redessine();
+scrollTo(0,y);p().scrollTop=y1;const n=[...p().querySelectorAll(".etoile")].find(x=>x.dataset.ref===ref&&x.closest("[data-zone]").dataset.zone===titre);if(!n)return;const d=n.getBoundingClientRect().top-haut;scrollBy(0,d);p().scrollTop+=d;n.focus({preventScroll:true})};
 const biblio=(retour,choisir,disc,f="",ouv=new Set())=>{const ici=(q=f)=>biblio(retour,choisir,disc,q,ouv),cats=disc?[...CATS].sort((a,b)=>(b===DISC[disc])-(a===DISC[disc])):CATS;
-const l=(titre,tous,ouvre)=>{const v=tous.filter(e=>!f||pour(e)===f||pour(e)==="deux"),b=e=>h("button",{type:"button",onclick:()=>choisir?choisir({...pris(e),issu:issuDe("biblio",e)},e):ouvre(e),style:"text-align:left"},e.nom,h("small",{},[dureeTxt(null,e),tri&&!e.fed&&_(e.cat),_(DEST[pour(e)]),...marques(e)].filter(Boolean).join(", ")+(e.ch?_(", avec chrono"):"")),vueUsage("biblio",e)||"");
+// court: a short list, always in its own order
+const l=(titre,tous,ouvre,court)=>{const v=tous.filter(e=>!f||pour(e)===f||pour(e)==="deux"),b=e=>h("div",{cls:"ligne exrang"},h("button",{type:"button",onclick:()=>{if(choisir)noteRecent(e);choisir?choisir({...pris(e),issu:issuDe("biblio",e)},e):ouvre(e)}},e.nom,h("small",{},[dureeTxt(null,e),tri&&!e.fed&&_(e.cat),_(DEST[pour(e)]),...marques(e)].filter(Boolean).join(", ")+(e.ch?_(", avec chrono"):"")),vueUsage("biblio",e)||""),etoile(e,x=>bascule(x,titre,()=>ici())));
 // Sorted by use, the exercises are in one list, without the headings of their type
-return v.length>0&&[h("h2",{},titre),tri?h("div",{cls:"pile liste"},trieUsage("biblio",v.filter(e=>!e.fed)).map(b)):cats.map(c=>{const o=v.filter(e=>e.cat===c&&!e.fed);return o.length>0&&[h("h3",{},_(c)),h("div",{cls:"pile liste"},o.map(b))]}),
-[...new Set(v.map(e=>e.fed).filter(Boolean))].map(n=>{const o=v.filter(e=>e.fed===n);return h("details",{cls:"fed","data-fed":n,open:ouv.has(n),ontoggle:e=>{if(!ouv.q)ouv[e.target.open?"add":"delete"](n)}},h("summary",{},_("Épreuves {0} ({1})",n,o.length)),h("div",{cls:"pile liste"},trieUsage("biblio",o).map(b)))})]};
+return v.length>0&&h("div",{"data-zone":titre},court?[h("h2",{cls:"court"},titre),h("div",{cls:"pile liste"},v.map(b))]:[h("h2",{},titre),tri?h("div",{cls:"pile liste"},trieUsage("biblio",v.filter(e=>!e.fed)).map(b)):cats.map(c=>{const o=v.filter(e=>e.cat===c&&!e.fed);return o.length>0&&[h("h3",{},_(c)),h("div",{cls:"pile liste"},o.map(b))]}),
+[...new Set(v.map(e=>e.fed).filter(Boolean))].map(n=>{const o=v.filter(e=>e.fed===n);return h("details",{cls:"fed","data-fed":n,open:ouv.has(n),ontoggle:e=>{if(!ouv.q)ouv[e.target.open?"add":"delete"](n)}},h("summary",{},_("Épreuves {0} ({1})",n,o.length)),h("div",{cls:"pile liste"},trieUsage("biblio",o).map(b)))})])};
 const modifie=e=>exo(e,()=>ici(),x=>{delete x.commun;DB.biblio[DB.biblio.indexOf(e)]=x;garde();ici()},()=>{DB.biblio=DB.biblio.filter(z=>z!==e);garde();ici()},true);
 const voit=e=>{page(e.nom,()=>ici(),h("p",{},[_("Prévu pour")+(langue()==="en"?": ":"\u00a0: ")+_(DEST[pour(e)]),...marques(e)].join(", ")),vueUsage("biblio",e),compareFourni(e,()=>ici())||etape(e),h("div",{cls:"pile"},B(_("Copier dans les miens"),()=>{const c={...pris(e),net:1,pour:pour(e),issu:issuDe("biblio",e)};DB.biblio.push(c);garde();modifie(c)},"fort"),gereFourni(e,()=>voit(e),()=>ici())));accole()};
-const gere=!choisir&&peutGerer(),mes=miens("biblio"),vus=communsDe("biblio").filter(e=>!masque(e)||gere),change=gere?communsDe("biblio").filter(aComparer):[],partis=gere?[...BIB().filter(e=>communs.fournis[e.id]?.supprime),...communs.partis.biblio]:[],msg=h("p",{cls:"avis",role:"status"});
+const gere=!choisir&&peutGerer(),mes=miens("biblio"),vus=communsDe("biblio").filter(e=>!masque(e)||gere),change=gere?communsDe("biblio").filter(aComparer):[],partis=gere?[...BIB().filter(e=>communs.fournis[e.id]?.supprime),...communs.partis.biblio]:[],msg=h("p",{cls:"avis",role:"status"}),
+ouvre1=e=>(DB.biblio.includes(e)?modifie:voit)(e),trouve=i=>mes.find(e=>refEx(e)===i)||vus.find(e=>e.id===i),choix=(({fav,rec})=>({fav:fav.map(trouve).filter(Boolean),rec:rec.filter(i=>!fav.includes(i)).map(trouve).filter(e=>e&&(!f||[f,"deux"].includes(pour(e)))).slice(0,RECENTS)}))(reperes());
 page(choisir?_("Choisir un exercice"):_("Bibliothèque"),retour,!choisir&&choixBib("Exercices"),
 change.length>0&&h("div",{id:"changes",cls:"carte"},h("p",{cls:"alerte"},_("Le texte fourni a changé depuis votre modification.")),h("div",{cls:"pile"},change.map(e=>B(e.nom,()=>voit(e))))),
 B(choisir?_("+ Exercice libre"):_("+ Nouvel exercice type"),()=>exo(X("",DISC[disc]||"Dynamique",10),()=>ici(),x=>{if(choisir)choisir(x);else{DB.biblio.push(x);garde();ici()}},null,!choisir),choisir?"":"fort"),
-h("div",{cls:"trois"},[["","Tous"],["statique","Statique"],["dynamique","Dynamique"]].map(([v,t])=>h("button",{type:"button","aria-pressed":String(v===f),cls:v===f?"fort":"",onclick:()=>ici(v)},_(t)))),champ(_("Chercher un exercice"),{id:"cherche",type:"search",value:ouv.q||"",oninput:e=>{ouv.q=e.target.value;cherche(ouv)}}),h("p",{cls:"avis",role:"status",id:"vide"}),choixTri("biblio",[...mes,...vus],()=>ici()),
-l(_("Les miens"),mes,modifie),l(_("Communs"),vus,voit),
+h("div",{cls:"trois"},[["","Tous"],["statique","Statique"],["dynamique","Dynamique"]].map(([v,t])=>h("button",{type:"button","aria-pressed":String(v===f),cls:v===f?"fort":"",onclick:()=>ici(v)},_(t)))),champ(_("Chercher un exercice"),{id:"cherche",type:"search",value:ouv.q||"",oninput:e=>{ouv.q=e.target.value;cherche(ouv)}}),h("p",{cls:"avis",role:"status",id:"vide"}),l(_("Favoris"),choix.fav,ouvre1,true),l(_("Récents"),choix.rec,ouvre1,true),choixTri("biblio",[...mes,...vus],()=>surPlace(()=>ici())),l(_("Les miens"),mes,modifie),l(_("Communs"),vus,voit),
 partis.length>0&&h("details",{cls:"fed",open:ouv.has("supprimes"),ontoggle:e=>{ouv[e.target.open?"add":"delete"]("supprimes")}},h("summary",{},_("Exercices supprimés ({0})",partis.length)),msg,partis.map(e=>h("div",{cls:"carte"},h("h3",{},e.nom),B(_("Rétablir pour tous"),()=>e.ajoute?envoieCommun({action:"restore",kind:"biblio",id:e.id},msg,()=>ici()):envoieFourni({id:e.id,deleted:false},msg,()=>ici()))))));cherche(ouv);if(!choisir){onglets("biblio",()=>ici());listeIci()}};
 /* ---------- formulaire d'exercice ---------- */
 // estType : c'est un exercice type, et non une étape de séance.
@@ -1626,7 +1655,7 @@ if(!ancien)reculer=()=>{}};
 const urgence=()=>{tais();if(tourne&&P[ph]){reste=Math.abs(ref-Date.now())/1000;tourne=false;dessin()}const t0=Date.now(),d=h("b"),u=h("div",{id:"urgence",role:"alertdialog","aria-label":_("Incident")},h("h2",{},_("Incident")),h("p",{},_("Chronos arrêtés. Alerté à {0}, depuis ",new Date().toLocaleTimeString(LOC())),d,"."),h("ol",{},["Sortir de l'eau, maintenir les voies aériennes.","Alerter l'encadrant et le poste de secours.","Appeler le 15 ou le 112.","Oxygène, et DAE si besoin.","Faire sortir tout le groupe de l'eau et compter."].map(_1).map(x=>h("li",{},x))),h("p",{},_("Suivez le plan de secours de la piscine : il passe avant cette liste.")),B(_("Fermer"),()=>u.remove()));document.body.append(u);const f=()=>{if(!u.isConnected)return;d.textContent=aff((Date.now()-t0)/1000);setTimeout(f,300)};f();
 // Kept for the debrief, only once the instructions are on screen: nothing here may delay or prevent them
 try{const C=DB.cours;if(C){(C.inc??=[]).push({t:t0,n:C.et[C.k].nom});garde()}}catch{}};
-const go=()=>{if(!DB||!Array.isArray(DB.seances)||!Array.isArray(DB.biblio))DB=neuf();DB.bilans??=[];DB.modeles??=[];DB.cycles??=[];DB.sync??={};DB.moi??="";netteSync();if(DEMO&&demoPerimee())videDemo();garde();if(DB.cours?.vue==="live")live();else if(DB.cours)bilan(DB.cours,false);else accueil();lienRecu()};
+const go=()=>{if(!DB||!Array.isArray(DB.seances)||!Array.isArray(DB.biblio))DB=neuf();DB.bilans??=[];DB.modeles??=[];DB.cycles??=[];DB.reperes??=[];DB.sync??={};DB.moi??="";netteSync();if(DEMO&&demoPerimee())videDemo();garde();if(DB.cours?.vue==="live")live();else if(DB.cours)bilan(DB.cours,false);else accueil();lienRecu()};
 // Lien pour choisir un mot de passe ou confirmer une adresse, ou retour du fournisseur d'identité. Il n'interrompt jamais une séance.
 // Link to a session: #seance=creator/id, or #seance=id without accounts. During a session or a debrief, it waits for the home page.
 let lienAttente=null;

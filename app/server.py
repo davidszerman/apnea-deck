@@ -30,8 +30,9 @@ FILES = {
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
 }
-# Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles
-KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
+# Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles,
+# and one item with the favourite and recent exercises
+KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes")
 # Kinds that can be shared with everyone
 TEMPLATE_KINDS = ("modeles", "biblio")
 # Goals of a level and their highest value: metres, seconds, or a number of breath-holds.
@@ -254,7 +255,7 @@ def claim_shared(db):
             "SELECT content FROM items WHERE owner=? AND kind=? AND id=?", (admin, kind, item_id)
         ).fetchone()
         if existing:
-            if content is None or existing[0] == content:
+            if content is None or existing[0] == content or kind == "reperes":
                 continue
             # Both versions are kept
             item_id = secrets.token_hex(6)

@@ -185,7 +185,7 @@ def sent(page):
     """Wait until everything on the phone has reached the server, however slow the machine is."""
     until(page, """() => {
         const db = JSON.parse(localStorage.getItem("bassin-2")), here = new Map();
-        for (const kind of ["seances", "biblio", "bilans", "modeles", "cycles"])
+        for (const kind of ["seances", "biblio", "bilans", "modeles", "cycles", "reperes"])
             for (const item of db[kind] ?? []) here.set(kind + "/" + item.id, JSON.stringify(item));
         return Object.keys(db.sync).length === here.size && [...here].every(([key, value]) => db.sync[key] === value);
     }""")
@@ -324,7 +324,7 @@ def shared():
             assert b.locator("text=My template").count() == 1
 
             # Choosing an exercise: everything first, filters on demand
-            names = lambda: a.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+            names = lambda: a.locator(".exrang > button:first-child").evaluate_all("l => l.map(x => x.firstChild.textContent)")
             a.goto(URL)
             edit_row(a.locator(".ligne", has_text="From a template"))
             for button, count in (("Tous", 63), ("Statique", 31), ("Dynamique", 40), ("Tous", 63)):
@@ -3214,7 +3214,7 @@ def export_import():
                 page.set_default_timeout(8000)
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 return page
-            KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
+            KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes")
             db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
             kept = lambda page: {kind: db(page)[kind] for kind in KINDS}
             home = go_home
@@ -3233,7 +3233,7 @@ def export_import():
                 return page.locator("[role=status] p").first.inner_text()
             def erase(page):
                 page.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2'));
-                    for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+                    for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles', 'reperes']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
 
             a = phone()
             a.goto(url + "/#code=" + code)
@@ -3257,6 +3257,7 @@ Calm
             a.click("text=+ Nouvel exercice type")
             a.fill("#nm", "Mine")
             a.click("text=Enregistrer")
+            a.click(".etoile >> nth=0")
             home(a)
             a.click("text=Nouveau cycle")
             a.fill("#cb", "Goal")
@@ -3290,14 +3291,14 @@ Calm
             assert "secretname" not in content and "password" not in content and "public" not in data["seances"][0]
 
             # The same file changes nothing
-            assert choose(a, content) == "0 nouveaux, 5 identiques, 0 ajoutés en copie"
+            assert choose(a, content) == "0 nouveaux, 6 identiques, 0 ajoutés en copie"
             assert "Rien n'est écrasé." in a.inner_text("[role=status]") and not a.locator("[role=status] button").count()
 
             # Everything erased, also on the server, then brought back
             erase(a)
             ready(a, url)
             sent(a)
-            assert choose(a, content) == "5 nouveaux, 0 identiques, 0 ajoutés en copie"
+            assert choose(a, content) == "6 nouveaux, 0 identiques, 0 ajoutés en copie"
             assert kept(a)["seances"] == [], "Nothing before the confirmation"
             a.click("text=Importer >> nth=-1")
             sent(a)
@@ -3317,11 +3318,11 @@ Calm
             edit_row(a.locator(".ligne").first)
             a.fill("#ti", "Changed here")
             sent(a)
-            assert choose(a, content) == "0 nouveaux, 4 identiques, 1 ajoutés en copie"
+            assert choose(a, content) == "0 nouveaux, 5 identiques, 1 ajoutés en copie"
             a.click("text=Importer >> nth=-1")
             sent(a)
             assert [s["titre"] for s in db(a)["seances"]] == ["Changed here", "Sent (importée)"]
-            assert choose(a, content) == "0 nouveaux, 5 identiques, 0 ajoutés en copie", "Copies are recognised"
+            assert choose(a, content) == "0 nouveaux, 6 identiques, 0 ajoutés en copie", "Copies are recognised"
 
             # Files that are refused, as a whole
             broken = lambda f: (lambda d: (f(d), json.dumps(d))[1])(json.loads(content))
@@ -3350,10 +3351,10 @@ Calm
             b = phone()
             ready(b, url)
             b.context.set_offline(True)
-            assert choose(b, content).startswith("5 nouveaux")
+            assert choose(b, content).startswith("6 nouveaux")
             b.click("text=Importer >> nth=-1")
             b.wait_for_selector("#accueil")
-            assert [len(items) for items in kept(b).values()] == [1, 1, 1, 1, 1]
+            assert [len(items) for items in kept(b).values()] == [1] * 6
             b.context.set_offline(False)
             ready(b, url)
             b.click("text=Créer un compte")
@@ -3362,7 +3363,7 @@ Calm
             b.click("button[type=submit]")
             b.wait_for_selector("#accueil")
             sent(b)
-            assert [len(items) for items in kept(b).values()] == [1, 1, 1, 1, 1] and db(b)["compte"]["name"] == "bob"
+            assert [len(items) for items in kept(b).values()] == [1] * 6 and db(b)["compte"]["name"] == "bob"
 
             # Imported offline while another phone had changed the same session: both are kept
             c = phone()
@@ -4480,12 +4481,14 @@ def exam_tests():
             paste_page(page)
             page.fill("#imp", "# Exam | 12:00-15:00, " + ("dynamique" if lang == "fr" else "dynamic") + "\n## First | 5")
             page.click(f"button:text-is('{add}')")
+            # Those just chosen also come first, under “Recent”
+            listed = "[data-zone]:not([data-zone=Récents], [data-zone=Recent]) .exrang > button:first-child"
             for code, fr, en, _ in expected:
                 page.click(f"text={library}")
                 assert folded() == lines(16, 6, 6, 8, 11) and page.locator("details.fed[open]").count() == 0, folded()
-                names = page.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+                names = page.locator(listed).evaluate_all("l => l.map(x => x.firstChild.textContent)")
                 assert "My exercise" in names and ("Canards" if lang == "fr" else "Duck dives") not in names and len(names) == 63, names
-                button = page.locator(".pile > button").nth(names.index(title(code, fr, en)))
+                button = page.locator(listed).nth(names.index(title(code, fr, en)))
                 assert not button.is_visible()
                 button.locator("xpath=ancestor::details/summary").click()
                 button.click()
@@ -4639,7 +4642,7 @@ def provided_exercises():
             # Everyone gets it at the same place, without the mark or the buttons, offline too
             library(visitor)
             visitor.context.set_offline(True)
-            names = visitor.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+            names = visitor.locator(".exrang > button:first-child").evaluate_all("l => l.map(x => x.firstChild.textContent)")
             assert names.index("Planche") == names.index("Demi-tours") + 1 and "Position avec planche" not in names
             visitor.click("text=Planche")
             assert "exercice 12" in visitor.inner_text("#app") and "modifié" not in visitor.inner_text("#app")
@@ -4698,13 +4701,13 @@ def provided_exercises():
             david.click("text=Supprimer pour tous")
             david.click("text=Disparaît pour tous, sûr ?")
             david.click("text=Exercices supprimés (1)")
-            assert david.locator(".pile > button", has_text="Canards").count() == 0
+            assert david.locator(".exrang > button:first-child", has_text="Canards").count() == 0
             shot(david, "deleted")
             ready(visitor, url, ("/api/templates",))
             open_library(visitor)
             assert visitor.locator("text=Duck dives").count() == 0 and visitor.locator("text=Deleted").count() == 0
             david.click("text=Rétablir pour tous")
-            david.wait_for_selector(".pile > button:has-text('Canards')")
+            david.wait_for_selector(".exrang > button:first-child:has-text('Canards')")
             david.click("text=Introduction")
             assert david.locator("text=Masquer pour tous").count() == 1 and david.locator("text=Supprimer pour tous").count() == 0
             david.click("text=Modifier pour tous")
@@ -5164,7 +5167,7 @@ def use_count():
             """Add exercises to the open session."""
             for name in names:
                 page.click("text=+ Exercice type")
-                page.locator(".liste button", has_text=name).first.click()
+                page.locator(".exrang > button:first-child", has_text=name).first.click()
                 page.wait_for_selector("#ti")
 
         data = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
@@ -5198,7 +5201,7 @@ def use_count():
             # An exercise added to a session in progress is a choice: counted once, with the debrief
             a.click("text=Programme")
             a.click("text=+ Ajouter un exercice après celui-ci")
-            a.locator(".liste button", has_text="Mon exercice").first.click()
+            a.locator(".exrang > button:first-child", has_text="Mon exercice").first.click()
             a.click("text=Retour à la séance >> nth=-1")
             a.click("button:text-is('Fin')")
             a.click("button:text-is('Sûr ?')")
@@ -5210,10 +5213,10 @@ def use_count():
             assert use(a, "Introduction") == "Jamais utilisé", "The first exercise of an empty session is not a choice"
             # The words of the count are not searched
             a.fill("#cherche", "fois")
-            assert a.locator(".liste button:visible").count() == 0
+            assert a.locator(".exrang:visible").count() == 0
             a.fill("#cherche", "")
             # Sorting: one list, and the exam tests stay in their groups
-            names = lambda: a.locator(".liste:visible button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+            names = lambda: a.locator(".exrang:visible > button:first-child").evaluate_all("l => l.map(x => x.firstChild.textContent)")
             usual = names()
             a.select_option("#tri", "plus")
             most = names()
@@ -5310,6 +5313,234 @@ def use_count():
             if os.environ.get("SHOTS"):
                 david.screenshot(path=Path(os.environ["SHOTS"], "uses-admin.png"))
                 bob.screenshot(path=Path(os.environ["SHOTS"], "uses-account.png"))
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.terminate()
+            server.wait()
+
+
+def favourites():
+    """Favourite and recent exercises, kept with the account."""
+    url = "http://localhost:8803"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8803", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(language="fr-FR", **options):
+                page = browser.new_context(**{"viewport": {"width": 320, "height": 700}, "locale": language, **options}).new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def zone(page, name):
+                return page.locator(f"[data-zone='{name}'] .exrang:visible > button:first-child").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+
+            def star(page, name, where="Communs"):
+                page.locator(f"[data-zone='{where}'] .exrang", has_text=name).first.locator(".etoile").click()
+
+            def pick(page, name, where="Communs"):
+                page.click("text=+ Exercice type")
+                page.locator(f"[data-zone='{where}'] .exrang", has_text=name).first.locator("button").first.click()
+                page.wait_for_selector("#ti")
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= page.viewport_size["width"], name
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"favourites-{name}.png"))
+
+            kept = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).reperes")
+            button = lambda page, name: page.locator(f"button:text-is(\"{name}\")")
+
+            # On a phone without an account: nothing at first, then a star, which does not open the exercise
+            a = phone()
+            ready(a, url, ("/api/templates",))
+            open_library(a)
+            assert zone(a, "Favoris") == zone(a, "Récents") == [] and kept(a) == []
+            assert a.locator("h2:text-is('Favoris')").count() == 0
+            row = a.locator("[data-zone=Communs] .exrang", has_text="Fartlek 50 m").first
+            row.scroll_into_view_if_needed()
+            before = row.bounding_box()["y"]
+            box = row.locator(".etoile").bounding_box()
+            assert box["width"] >= 52 and box["height"] >= 52
+            row.locator(".etoile").click()
+            assert abs(row.bounding_box()["y"] - before) < 3, "The row does not move under the thumb"
+            assert zone(a, "Favoris") == ["Fartlek 50 m"] and a.locator(".page h2").first.inner_text() != "Fartlek 50 m"
+            label = row.locator(".etoile").get_attribute("aria-label")
+            assert label == "Retirer des favoris\u00a0: Fartlek 50 m", label
+            assert row.locator(".etoile").evaluate("x => x === document.activeElement")
+            assert kept(a) == [{"id": "moi", "fav": [kept(a)[0]["fav"][0]], "rec": []}] and kept(a)[0]["fav"][0].startswith("type-"), "Only the identifier"
+
+            # An exam test too, under its folded line
+            a.click("summary:has-text('Épreuves AIDA')")
+            star(a, "Examen AIDA")
+            assert len(zone(a, "Favoris")) == 2 and a.locator("details[open]").count() == 1
+            # The search and the filters apply to the favourites
+            a.fill("#cherche", "fartlek")
+            assert zone(a, "Favoris") == ["Fartlek 50 m"]
+            a.fill("#cherche", "introduction")
+            assert zone(a, "Favoris") == [] and a.locator("h2:text-is('Favoris'):visible").count() == 0
+            a.fill("#cherche", "")
+            button(a, "Statique").click()
+            assert "Fartlek 50 m" not in zone(a, "Favoris")
+            button(a, "Tous").click()
+
+            # Recent: the last five that were chosen, without repeats, nor the favourites
+            new_session(a)
+            a.click("text=Apnée dynamique")
+            a.click("text=Séance vide")
+            chosen = ["Demi-tours", "Introduction", "Conclusion", "Fartlek 50 m", "Demi-tours"]
+            a.click("text=+ Exercice type")
+            others = [n for n in zone(a, "Communs") if n not in chosen and not n.startswith("Examen")][:4]
+            shot(a, "choose")
+            step_back(a)
+            for name in [*chosen, *others]:
+                pick(a, name)
+            a.click("text=+ Exercice type")
+            assert zone(a, "Récents") == [*others[::-1], "Demi-tours"], zone(a, "Récents")
+            star(a, others[0], "Récents")
+            assert zone(a, "Récents") == [*others[:0:-1], "Demi-tours", "Conclusion"], "The next one takes its place"
+            assert others[0] in zone(a, "Favoris")
+            # Choosing from the two lists works like the others
+            a.locator("[data-zone=Favoris] .exrang > button").first.click()
+            a.wait_for_selector("#ti")
+            assert a.locator(".carte h3").last.inner_text() == "Fartlek 50 m"
+            assert len(kept(a)[0]["rec"]) == 8
+
+            # One's own exercise: favourite, changed, deleted, and brought back by an import
+            open_library(a)
+            button(a, "+ Nouvel exercice type").click()
+            a.fill("#nm", "À moi")
+            button(a, "Enregistrer").click()
+            star(a, "À moi", "Les miens")
+            a.locator("[data-zone=Favoris] .exrang > button", has_text="À moi").click()
+            a.fill("#nm", "Encore à moi")
+            button(a, "Enregistrer").click()
+            assert zone(a, "Favoris")[-1] == "Encore à moi", "The current text"
+            shot(a, "library")
+            open_setting(a, "Mes données")
+            path = download(a, "Exporter mes données").path()
+            exported = json.loads(Path(path).read_text(encoding="utf-8"))
+            assert exported["reperes"] == kept(a)
+            open_library(a)
+            a.locator("[data-zone=Favoris] .exrang > button", has_text="Encore à moi").click()
+            button(a, "Supprimer cet exercice type").click()
+            button(a, "Confirmer").click()
+            assert "Encore à moi" not in zone(a, "Favoris") and len(kept(a)[0]["fav"]) == 4
+            b = phone()
+            ready(b, url)
+            open_library(b)
+            star(b, "Conclusion")
+            for count in ("nouveaux", "0 nouveaux"):
+                open_setting(b, "Mes données")
+                b.set_input_files("#fic", path)
+                b.wait_for_selector(f"text={count}")
+                if count == "nouveaux":
+                    button(b, "Importer").click()
+                    b.wait_for_selector("#accueil")
+                    open_library(b)
+                    assert zone(b, "Favoris")[0] == "Conclusion" and len(zone(b, "Favoris")) == 5 and zone(b, "Favoris")[-1] == "Encore à moi"
+
+            # With an account: they follow on another phone, and join those chosen before signing in
+            def sign_in(page):
+                page.goto(url)
+                open_settings(page)
+                button(page, "Se connecter").click()
+                page.fill("#nom", "david")
+                page.fill("#mdp-password", "david's password")
+                page.click("button[type=submit]")
+                signed_in(page, "david")
+                ready(page, url, ("/api/templates",))
+
+            c, d = phone(), phone()
+            c.goto(f"{url}/#code={code}")
+            c.fill("#mdp-password", "david's password")
+            c.click("text=Enregistrer")
+            signed_in(c, "david")
+            ready(c, url, ("/api/templates",))
+            open_library(c)
+            star(c, "Demi-tours")
+            sent(c)
+            ready(d, url)
+            open_library(d)
+            star(d, "Conclusion")
+            sign_in(d)
+            sent(d)
+            open_library(d)
+            assert zone(d, "Favoris") == ["Demi-tours", "Conclusion"]
+            ready(c, url)
+            open_library(c)
+            assert zone(c, "Favoris") == ["Demi-tours", "Conclusion"]
+            # Offline, then sent
+            c.context.set_offline(True)
+            star(c, "Demi-tours", "Favoris")
+            assert zone(c, "Favoris") == ["Conclusion"]
+            c.context.set_offline(False)
+            ready(c, url)
+            sent(c)
+            ready(d, url)
+            open_library(d)
+            assert zone(d, "Favoris") == ["Conclusion"]
+
+            # Moved to the shared ones and back, then hidden and shown, deleted and restored
+            open_library(c)
+            button(c, "+ Nouvel exercice type").click()
+            c.fill("#nm", "Partagé")
+            button(c, "Enregistrer").click()
+            star(c, "Partagé", "Les miens")
+            c.locator("[data-zone=Favoris] .exrang > button", has_text="Partagé").click()
+            button(c, "Mettre dans les communs").click()
+            button(c, "Visible par tous, sûr ?").click()
+            c.wait_for_selector("text=C'est fait")
+            assert "Partagé" in zone(c, "Favoris") and "Partagé" in zone(c, "Communs")
+
+            def manage(name, confirmation="Sûr ?"):
+                c.locator("[data-zone=Favoris] .exrang > button", has_text="Partagé").click()
+                button(c, name).click()
+                if confirmation:
+                    button(c, confirmation).click()
+                c.wait_for_selector("#cherche")
+
+            manage("Masquer pour tous")
+            assert "Partagé" in zone(c, "Favoris"), "Who manages the content still sees it"
+            new_session(c)
+            c.click("text=Apnée dynamique")
+            c.click("text=Séance vide")
+            c.click("text=+ Exercice type")
+            assert "Partagé" not in zone(c, "Favoris"), "Hidden: skipped"
+            open_library(go_home(c))
+            manage("Afficher de nouveau", None)
+            manage("Supprimer pour tous", "Disparaît pour tous, sûr ?")
+            assert "Partagé" not in zone(c, "Favoris")
+            c.click("summary:has-text('Exercices supprimés')")
+            button(c, "Rétablir pour tous").click()
+            c.wait_for_selector("[data-zone=Favoris] .exrang:has-text('Partagé')")
+            assert zone(c, "Favoris") == ["Conclusion", "Partagé"], "Back at its place"
+            manage("Retirer des communs")
+            assert "Partagé" in zone(c, "Favoris") and "Partagé" in zone(c, "Les miens")
+            # Signing out leaves nothing for the next person
+            sent(go_home(c))
+            open_account(c, "david")
+            c.click("button:text-is('Se déconnecter')")
+            c.wait_for_selector("#accueil")
+            assert kept(c) == []
+
+            # Beginner mode has no library, but the same lists to choose from. English, dark, wide window
+            choose(a, "#menu", "debutant")
+            edit_row(a.locator(".ligne").first)
+            a.click("text=+ Exercice type")
+            assert zone(a, "Favoris") and zone(a, "Récents")
+            e = phone("en-GB", color_scheme="dark", viewport={"width": 1200, "height": 800})
+            ready(e, url)
+            open_library(e)
+            star(e, "Turns", "Shared")
+            assert zone(e, "Favourites") and e.locator("[data-zone=Favourites] .etoile").get_attribute("aria-label").startswith("Remove from favourites: ")
+            shot(e, "computer")
             assert not errors, errors
             browser.close()
         finally:
@@ -5423,11 +5654,11 @@ def navigation():
             # Search in the library: accents do not matter, a folded group opens
             open_library(page)
             page.fill("#cherche", "ECHAUFF")
-            assert page.locator(".liste button:visible").count() == 0 and "Aucun exercice trouvé." in page.inner_text("#vide")
+            assert page.locator(".exrang:visible").count() == 0 and "Aucun exercice trouvé." in page.inner_text("#vide")
             page.fill("#cherche", "aida")
-            assert page.locator(".liste button:visible").count() == 6
+            assert page.locator(".exrang:visible").count() == 6
             page.fill("#cherche", "")
-            assert page.locator(".liste button:visible").count() > 6 and not page.locator("details[open]").count() and not page.inner_text("#vide")
+            assert page.locator(".exrang:visible").count() > 6 and not page.locator("details[open]").count() and not page.inner_text("#vide")
 
             # During a session: no tab, and the back button changes neither the page nor the timer
             go_home(page)
@@ -5918,7 +6149,7 @@ def computer():
             assert page.locator(".page[inert]").count() == 1 and page.locator("#onglets[inert]").count() == 1
             page.click("button:text-is('Enregistrer')")
             assert db()["biblio"][-1]["nom"] == "Mine" and not page.locator("[inert]").count()
-            entry = page.locator(".liste button", has_text="Demi-tours").first
+            entry = page.locator(".exrang > button:first-child", has_text="Demi-tours").first
             entry.scroll_into_view_if_needed()
             entry.click()
             assert page.inner_text(".page + .page > h2") == "Demi-tours" and page.locator("#cherche").count() and page.locator("#onglets").count()
@@ -5980,7 +6211,7 @@ def late_answer():
             server.wait()
 
 
-TESTS = [use_count, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
+TESTS = [use_count, favourites, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
 
 
 def main():
