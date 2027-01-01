@@ -8,6 +8,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.
 
+### Fixed
+
+- The “Light” display stays light on an Android phone in dark mode: the browser no longer darkens the page by itself.
+
 ## 1.6.4
 
 ### Added

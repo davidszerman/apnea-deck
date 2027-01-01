@@ -2114,6 +2114,12 @@ def dark_display():
             background = lambda: page.evaluate("getComputedStyle(document.body).backgroundColor")
             LIGHT, DARK = "rgb(255, 255, 255)", "rgb(0, 0, 0)"
             assert background() == LIGHT, "Light by default, even if the phone is dark"
+            # Android browsers can darken a light page by themselves: "canvas" shows the colour really painted
+            phone = page.context.new_cdp_session(page)
+            phone.send("Emulation.setAutoDarkModeOverride", {"enabled": True})
+            painted = page.evaluate("() => { const d = document.body.appendChild(document.createElement('div')); d.style.backgroundColor = 'canvas'; const c = getComputedStyle(d).backgroundColor; d.remove(); return c }")
+            assert painted == LIGHT, ("The browser must not darken the light display", painted)
+            phone.send("Emulation.setAutoDarkModeOverride", {"enabled": False})
             page.select_option("#vue", "auto")
             assert background() == DARK
             page.emulate_media(color_scheme="light")
