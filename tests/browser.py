@@ -4228,7 +4228,223 @@ def exam_tests():
         browser.close()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, get_ready, setup_time, live_screen, demo]
+def provided_exercises():
+    """The administrator changes, deletes and restores the provided exercises, and exercises are copied from sessions."""
+    url = "http://localhost:8789"
+    shots = os.environ.get("SHOTS")
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8789", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone():
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block").new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def library(page):
+                ready(page, url, ("/api/templates",))
+                page.click("text=Voir et définir mes exercices")
+
+            def button(page, name):
+                return page.locator(f"button:text-is('{name}')")
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+                if shots:
+                    page.screenshot(path=f"{shots}/{name}.png", full_page=True)
+
+            db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            order = lambda page, body: page.evaluate("""async b => (await fetch("/api/account/exercise", {method: "POST", body: JSON.stringify(b),
+                headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}})).status""", body)
+            offered = lambda page, item: page.evaluate("async i => (await (await fetch('/api/templates')).json()).exercises.find(e => e.id === i)", item)
+
+            david, bob, visitor = phone(), phone(), phone()
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            david.wait_for_selector("text=Compte : david")
+            ready(bob, url)
+            bob.evaluate("""() => fetch("/api/account/register", {method: "POST", body: JSON.stringify({name: "bob", password: "bob's password", lang: "fr"}),
+                headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}})""")
+
+            # Change one: both languages, and the safety lines are compared first
+            library(david)
+            david.click("text=Position avec planche")
+            david.click("text=Modifier pour tous")
+            assert david.input_value("#nm-en") == "Body position with a kickboard" and david.input_value("#ls-en") == "Safety by the previous diver"
+            david.fill("#nm-en", "")
+            button(david, "Enregistrer").click()
+            david.wait_for_selector("text=Remplissez le nom en français et en anglais.")
+            david.fill("#nm-fr", "Planche")
+            david.fill("#nm-en", "Kickboard")
+            david.fill("#mi", "12")
+            david.fill("#ls-en", "")
+            button(david, "Enregistrer").click()
+            check = david.locator("#verif")
+            assert check.locator("h3").all_inner_texts() == ["En anglais"] and "Safety by the previous diver" in check.inner_text() and "Aucune" in check.inner_text()
+            shot(david, "safety")
+            # Changed again after the comparison: it is shown again, and nothing has been sent
+            david.fill("#ls-en", "Another one")
+            david.click("text=Confirmer ces consignes de sécurité")
+            david.wait_for_selector("#verif >> text=Another one")
+            assert offered(david, "type-6") is None
+            david.click("text=Confirmer ces consignes de sécurité")
+            david.wait_for_selector("h2:text-is('Exercices types')")
+            assert "modifié" in david.locator("button", has_text="Planche").first.inner_text()
+            # Without the network, nothing is lost
+            david.click("text=Planche")
+            david.click("text=Modifier pour tous")
+            david.fill("#nm-fr", "Hors réseau")
+            david.context.set_offline(True)
+            button(david, "Enregistrer").click()
+            david.wait_for_selector("text=Impossible pour le moment")
+            assert david.input_value("#nm-fr") == "Hors réseau"
+            david.context.set_offline(False)
+
+            # Everyone gets it at the same place, without the mark or the buttons, offline too
+            library(visitor)
+            visitor.context.set_offline(True)
+            names = visitor.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+            assert names.index("Planche") == names.index("Demi-tours") + 1 and "Position avec planche" not in names
+            visitor.click("text=Planche")
+            assert "exercice 12" in visitor.inner_text("#app") and "modifié" not in visitor.inner_text("#app")
+            assert visitor.locator("text=pour tous").count() == 0
+            visitor.context.set_offline(False)
+            visitor.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.lang = 'en'; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            ready(visitor, url, ("/api/templates",))
+            visitor.click("text=View and edit my exercises")
+            visitor.click("text=Kickboard")
+            assert "Another one" in visitor.inner_text("#app")
+
+            # An exam test: the source has to be checked, and it stays under its federation
+            library(david)
+            david.click("text=Épreuves AIDA (6)")
+            david.click("text=Examen AIDA 2 : 40 m")
+            david.click("text=Modifier pour tous")
+            david.fill("#nm-fr", "Examen AIDA 2 : 45 m")
+            button(david, "Enregistrer").first.click()
+            david.wait_for_selector("text=Vérifiez que le document et la date cités")
+            david.locator("#verif button").click()
+            david.wait_for_selector("text=Épreuves AIDA (6)")
+            assert david.locator("details.fed[open] >> text=Examen AIDA 2 : 45 m").count() == 1
+
+            # A new version provides something else: only the administrator is told, and chooses
+            def updated():
+                change = offered(david, "type-6")
+                base = {**change.pop("base"), "min": 99}
+                assert order(david, {"id": "type-6", "exercise": {k: v for k, v in change.items() if k != "id"}, "base": base}) == 200
+                library(david)
+                david.locator("#changes button").click()
+                assert david.locator("#compare h3", has_text="Votre version").count() == david.locator("#compare h3", has_text="Texte fourni").count() == 1
+
+            updated()
+            shot(david, "compare")
+            ready(visitor, url, ("/api/templates",))
+            visitor.click("text=View and edit my exercises")
+            assert visitor.locator("#changes").count() == 0
+            david.click("text=Garder ma version")
+            david.wait_for_selector("h2:text-is('Exercices types')")
+            assert david.locator("#changes").count() == 0 and offered(david, "type-6")["fr"]["nom"] == "Planche"
+            updated()
+            david.click("text=Reprendre le texte fourni")
+            button(david, "Sûr ?").click()
+            david.wait_for_selector("button:has-text('Position avec planche')")
+            assert offered(david, "type-6") is None
+            david.click("text=Épreuves AIDA (6)")
+            david.click("text=Examen AIDA 2 : 45 m")
+            david.click("text=Revenir au texte fourni")
+            button(david, "Sûr ?").click()
+            david.wait_for_selector("h2:text-is('Exercices types')")
+            assert offered(david, "type-33") is offered(david, "type-34") is None
+
+            # Delete and restore. The introduction stays, and its changed version starts the empty sessions
+            david.click("text=Canards")
+            shot(david, "actions")
+            david.click("text=Supprimer pour tous")
+            david.click("text=Disparaît pour tous, sûr ?")
+            david.click("text=Exercices supprimés (1)")
+            assert david.locator(".pile > button", has_text="Canards").count() == 0
+            shot(david, "deleted")
+            ready(visitor, url, ("/api/templates",))
+            visitor.click("text=View and edit my exercises")
+            assert visitor.locator("text=Duck dives").count() == 0 and visitor.locator("text=Deleted").count() == 0
+            david.click("text=Rétablir pour tous")
+            david.wait_for_selector(".pile > button:has-text('Canards')")
+            david.click("text=Introduction")
+            assert david.locator("text=Masquer pour tous").count() == 1 and david.locator("text=Supprimer pour tous").count() == 0
+            david.click("text=Modifier pour tous")
+            david.fill("#li-fr", "Bienvenue")
+            button(david, "Enregistrer").click()
+            david.wait_for_selector("h2:text-is('Exercices types')")
+            # An old phone may still have its own copy, never changed: it does not take the place of the new one
+            bob.goto("about:blank")
+            bob.goto(url)
+            bob.evaluate("""() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.biblio.push({id: "type-1", nom: "Introduction", cat: "Autre", min: 5,
+                lignes: ["Objectif de la séance", "! Aucune hyperventilation", "! Sortir avant est toujours permis"], ch: null}); localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            ready(bob, url, ("/api/templates",))
+            bob.click("text=Nouvelle séance")
+            bob.click("text=Apnée statique")
+            bob.click("text=Séance vide")
+            assert db(bob)["seances"][-1]["ex"][0]["lignes"] == ["Bienvenue", "! Aucune hyperventilation", "! Sortir avant est toujours permis"]
+
+            # Copy from one's own session: only the exercise, and the session does not change
+            bob.evaluate("""() => { const d = JSON.parse(localStorage.getItem('bassin-2')); const step = (nom, o) => ({id: nom.toLowerCase(), nom, cat: "Statique", min: 10, lignes: ["Calme", "! Regarder"], ch: {t: "series", n: 2, durs: [60], repos: [90], bin: false, sig: 15, avant: 30}, ...o});
+                d.seances = [{id: "pub", titre: "Publique", enc: "Someone", note: "", debut: "20:00", fin: "21:00", net: 1, disc: "statique", public: true, ex: [step("Nouveau", {mep: 3})]},
+                    {id: "old", titre: "Ancienne", enc: "Someone", note: "", debut: "20:00", fin: "21:00", disc: "statique", faite: "2026-12-01", date: "2026-12-01", ex: [step("Vieux")]}];
+                localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            ready(bob, url)
+            before = db(bob)["seances"]
+            bob.locator(".ligne", has_text="Publique").locator("text=Modifier").click()
+            assert bob.locator("text=Copier dans les communs").count() == 0
+            bob.click("text=Copier dans mes exercices types")
+            bob.wait_for_selector("text=Copié dans vos exercices types.")
+            copied = db(bob)["biblio"][-1]
+            assert copied.pop("id") != "nouveau"
+            timer = {"t": "series", "n": 2, "durs": [60], "repos": [90], "bin": False, "sig": 15, "avant": 30}
+            assert copied == {"nom": "Nouveau", "cat": "Statique", "min": 10, "mep": 3, "lignes": ["Calme", "! Regarder"], "ch": timer, "net": 1, "pour": "statique"}, copied
+            sent(bob)
+            ready(bob, url)
+            bob.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+            bob.locator(".ligne", has_text="Ancienne").locator("text=Modifier").click()
+            bob.click("text=Copier dans mes exercices types")
+            copied = db(bob)["biblio"][-1]
+            assert copied["nom"] == "Vieux" and copied["net"] == 1 and copied["min"] < 10, "The setup is no longer in the duration"
+            assert db(bob)["seances"] == before
+
+            # From someone else's public session: nothing without an account, and the administrator can offer it to everyone
+            ready(visitor, url, ("/api/public",))
+            visitor.click(".ligne >> text=Publique")
+            assert visitor.locator("text=Copy to").count() == 0
+            ready(david, url, ("/api/public",))
+            david.click(".ligne >> text=Publique")
+            shot(david, "session")
+            david.click("text=Copier dans mes exercices types")
+            david.wait_for_selector("text=Copié dans vos exercices types.")
+            david.click("text=Copier dans les communs")
+            david.wait_for_selector("text=Toute personne qui a l'adresse pourra voir cet exercice.")
+            david.fill("#nm", "Partagé")
+            button(david, "Enregistrer").click()
+            david.click("text=Visible par tous, sûr ?")
+            david.wait_for_selector("text=Copié dans les communs.")
+            assert [("commun" in e, e["nom"]) for e in db(david)["biblio"]] == [(False, "Nouveau"), (True, "Partagé")]
+            sent(david)
+            ready(visitor, url, ("/api/templates",))
+            visitor.click("text=View and edit my exercises")
+            assert visitor.locator("text=Partagé").count() == 1
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
 
 
 def main():
