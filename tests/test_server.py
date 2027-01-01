@@ -284,23 +284,22 @@ class AccountsTest(ServerCase):
         bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
         read = lambda cookie: self.get(cookie, "/api/templates")
 
-        def offer(cookie, owner, kind, item):
-            headers = {**HEADER, "Cookie": cookie, "X-Apnea-Deck-Account": str(owner)}
-            return self.request("PUT", f"/api/{kind}/{item['id']}", {**item, "commun": True}, headers)[0]
-
-        self.assertEqual(offer(david, 1, "modeles", {"id": "m", "titre": "Template", "enc": "Someone"}), 200)
-        self.assertEqual(offer(david, 1, "biblio", {"id": "e", "nom": "Exercise"}), 200)
-        self.assertEqual(offer(david, 1, "bilans", {"id": "b"}), 200)
-        self.assertEqual(offer(bob, 2, "modeles", {"id": "x"}), 200)
-        # Without an account too. Not the debrief, not what Bob tried to offer, not the instructor's name
+        add = lambda cookie, kind, item, **more: self.post("shared", {"action": "add", "kind": kind, "id": item["id"], "item": item, **more}, cookie)[0]
+        self.assertEqual(add(david, "modeles", {"id": "m", "titre": "Template", "enc": "Someone"}), 200)
+        self.assertEqual(add(david, "biblio", {"id": "e", "nom": "Exercise"}), 200)
+        self.assertEqual(add(david, "bilans", {"id": "b"}), 400)
+        self.assertEqual(add(bob, "modeles", {"id": "x"}), 403)
+        # A page from before this request cannot share a template by storing it: it stays private
+        self.assertEqual(self.request("PUT", "/api/modeles/x", {"id": "x", "commun": True}, {
+            **HEADER, "Cookie": david, "X-Apnea-Deck-Account": "1"})[0], 200)
+        # Without an account too. Not the instructor's name, nor what only managers need
         for cookie in ("", bob):
-            found = {i["kind"]: i["item"] for i in read(cookie)["items"]}
-            self.assertEqual(sorted(found), ["biblio", "modeles"])
-            self.assertEqual(found["modeles"]["titre"], "Template")
-            self.assertNotIn("enc", found["modeles"])
-        self.assertEqual(read(david)["items"], [])
+            found = read(cookie)
+            self.assertNotIn("gone", found)
+            self.assertEqual({i["kind"]: i for i in found["items"]}, {
+                "modeles": {"kind": "modeles", "item": {"id": "m", "titre": "Template"}}, "biblio": {"kind": "biblio", "item": {"id": "e", "nom": "Exercise"}}})
+        self.assertEqual(len(read(david)["items"]), 2)
         self.assertEqual(self.get("", "/api/public"), [], "Templates are not public sessions")
-        self.assertEqual(self.get(bob)["modeles"], [{"id": "x", "commun": True}])
 
         self.assertEqual(self.post("template", {"id": "type-3", "hidden": True}, bob)[0], 403)
         self.assertEqual(self.post("template", {"id": "type-3", "hidden": True})[0], 401)
@@ -489,7 +488,7 @@ class AccountsTest(ServerCase):
     def test_only_the_administrator_manages(self):
         david = self.admin()
         bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
-        for action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote", "write"):
+        for action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote", "appoint", "dismiss", "write"):
             self.assertEqual(self.post(action, {"name": "bob"}, bob)[0], 403, action)
             self.assertEqual(self.post(action, {"name": "bob"})[0], 401, action)
         self.assertEqual(self.get(bob, "/api/accounts"), 403)
@@ -535,23 +534,16 @@ class AccountsTest(ServerCase):
         for action in ("demote", "deactivate"):
             self.assertEqual(self.post(action, {"name": "bob"}, bob)[0], 404, "Not oneself")
 
-        # What they offer to everyone goes and comes back with their rights, even if edited in between
-        def offer(title):
-            headers = {**HEADER, "Cookie": bob, "X-Apnea-Deck-Account": str(self.get(bob)["account"]["id"])}
-            self.assertEqual(self.request("PUT", "/api/modeles/m", {"id": "m", "titre": title, "commun": True}, headers)[0], 200)
+        # What they shared stays shared, without their rights and without their account
+        self.assertEqual(self.post("shared", {"action": "add", "kind": "modeles", "id": "m", "item": {"id": "m", "titre": "One"}}, bob)[0], 200)
         offered = lambda: [i["item"]["titre"] for i in self.get("", "/api/templates")["items"]]
-        offer("One")
-        self.assertEqual(offered(), ["One"])
         self.assertEqual(self.post("demote", {"name": "bob"}, david)[0], 200)
         self.assertEqual(self.get(bob, "/api/accounts"), 403)
-        offer("Two")
-        self.assertEqual(offered(), [])
+        self.assertEqual(offered(), ["One"])
         self.post("promote", order, david)
-        self.assertEqual(offered(), ["Two"])
         self.assertEqual(self.post("deactivate", {"name": "bob"}, david)[0], 200)
-        self.assertEqual((offered(), self.get(bob)), ([], 401))
+        self.assertEqual((offered(), self.get(bob)), (["One"], 401))
         self.assertEqual(self.post("reactivate", {"name": "bob"}, david)[0], 200)
-        self.assertEqual(offered(), ["Two"])
 
         # Both at the same time: one of them remains
         bob = self.post("login", {"name": "bob", "password": PASSWORD})[2]
@@ -563,6 +555,162 @@ class AccountsTest(ServerCase):
         code = self.admin_code()
         david = self.post("reset", {"code": code, "password": PASSWORD})[2]
         self.assertTrue(self.get(david)["account"]["admin"])
+
+    def test_content_manager(self):
+        david = self.admin()
+        bob, eve = (self.post("register", {"name": n, "password": PASSWORD})[2] for n in ("bob", "eve"))
+        self.assertEqual(self.post("appoint", {"name": "bob"}, david)[0], 200, "Without a password")
+        for name in ("bob", "david", "nobody"):
+            self.assertEqual(self.post("appoint", {"name": name}, david)[0], 404, name)
+        me = self.get(bob)["account"]
+        self.assertEqual((me["admin"], me["manager"]), (False, True), "Without signing in again")
+        self.assertEqual({a["name"]: a["manager"] for a in self.get(david, "/api/accounts")}, {"bob": True, "david": False, "eve": False})
+
+        # Everything about the content, and nothing about the accounts
+        words = lambda name: {"nom": name, "lignes": ["! Watch"]}
+        exercise = {"cat": "Statique", "min": 5, "pour": "deux", "ch": None, "fr": words("Un"), "en": words("One")}
+        session = {"disc": "statique", "debut": "21:00", "fin": "22:30", "niv": [], "fr": {"titre": "Un", "note": ""}, "en": {"titre": "One", "note": ""}, "ex": [exercise]}
+        self.put(eve, {"id": "a", "titre": "Eve", "public": True})
+        content = (
+            ("template", {"id": "type-3", "hidden": True}), ("exercise", {"id": "type-4", "exercise": exercise, "base": exercise}),
+            ("sessiontemplate", {"id": "modele-1", "session": session, "base": session}), ("level", {"code": "AP", "level": {"dist": 50}}),
+            ("sheet", {"fr": {}, "en": {}}), ("goalstext", {"fr": "Doucement", "en": "Slowly"}), ("hide", {"name": "eve", "id": "a", "hidden": True}),
+            ("shared", {"action": "add", "kind": "biblio", "id": "e", "item": {"id": "e", "nom": "Added"}}),
+        )
+        for action, body in content:
+            self.assertEqual(self.post(action, body)[0], 401, action)
+            self.assertEqual(self.post(action, body, eve)[0], 403, action)
+            self.assertEqual(self.post(action, body, bob)[0], 200, action)
+        self.assertEqual(self.get(bob, "/api/public"), [{"by": "eve", "session": {"id": "a", "titre": "Eve", "public": True}, "hidden": True}])
+        self.assertEqual(self.get(bob, "/api/shared/biblio/e"), {"items": [], "account": me["id"]})
+        for cookie in (eve, ""):
+            self.assertEqual(self.get(cookie, "/api/shared/biblio/e"), 403)
+        for action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote", "appoint", "dismiss", "write", "testmail"):
+            self.assertEqual(self.post(action, {"name": "eve", "current": PASSWORD}, bob)[0], 403, action)
+        self.assertEqual(self.get(bob, "/api/accounts"), 403)
+
+        # A forgotten password does not change the role, and neither does a deactivation
+        code = self.post("link", {"name": "bob"}, david)[1]["code"]
+        bob = self.post("reset", {"code": code, "password": PASSWORD})[2]
+        self.assertTrue(self.get(bob)["account"]["manager"])
+        self.assertEqual(self.post("deactivate", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(self.post("level", {"code": "AP", "level": None}, bob)[0], 401)
+        self.assertEqual(self.post("reactivate", {"name": "bob"}, david)[0], 200)
+        bob = self.post("login", {"name": "bob", "password": PASSWORD})[2]
+        self.assertEqual(self.post("level", {"code": "AP", "level": None}, bob)[0], 200)
+        # An administrator is no longer a content manager, and becomes an ordinary account afterwards
+        self.assertEqual(self.post("promote", {"name": "bob", "current": PASSWORD}, david)[0], 200)
+        self.assertEqual(self.post("dismiss", {"name": "bob"}, david)[0], 404)
+        self.assertEqual(self.post("demote", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(self.post("level", {"code": "AP", "level": None}, bob)[0], 403)
+        self.post("appoint", {"name": "bob"}, david)
+        self.assertEqual(self.post("dismiss", {"name": "bob"}, david)[0], 200)
+        for action, body in content:
+            self.assertEqual(self.post(action, body, bob)[0], 403, action)
+        self.assertEqual([i["item"]["nom"] for i in self.get("", "/api/templates")["items"]], ["Added"], "It stays without its author")
+
+    def test_shared_content_of_several_people(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        self.post("appoint", {"name": "bob"}, david)
+        owner = self.get(bob)["account"]["id"]
+        change = lambda cookie, action, item_id="e", kind="biblio", **more: self.post("shared", {"action": action, "kind": kind, "id": item_id, **more}, cookie)
+        items = lambda cookie=david: {i["item"]["id"]: i for i in self.get(cookie, "/api/templates")["items"]}
+        gone = lambda: [i["item"]["nom"] for i in self.get(david, "/api/templates")["gone"]]
+        mine = lambda: self.get(bob)["biblio"]
+        item = {"id": "e", "nom": "One"}
+
+        # It leaves the account of its author, also on their other phones, and is not one of their deleted exercises
+        self.request("PUT", "/api/biblio/e", {**item, "enc": "Someone"}, {**HEADER, "Cookie": bob, "X-Apnea-Deck-Account": str(owner)})
+        self.assertEqual(change(bob, "add", item={**item, "enc": "Someone", "commun": True}, move=True)[:2], (200, {"ok": True, "id": "e"}))
+        self.assertEqual((mine(), self.get(bob)["supprimes"]), ([], ["biblio/e"]))
+        self.assertEqual(self.get(bob, "/api/deleted")["items"], [])
+        self.assertEqual(items()["e"]["item"], item)
+
+        # Two people at once: the second one is told, and nothing is overwritten
+        v = items()["e"]["v"]
+        self.assertEqual(change(david, "change", v=v, item={"id": "e", "nom": "Two"})[0], 200)
+        for action in ("change", "delete", "take"):
+            self.assertEqual(change(bob, action, v=v, item={"id": "e", "nom": "Three"})[0], 409, action)
+            self.assertEqual(change(bob, action, item=item)[0], 409, action)
+        self.assertEqual(items()["e"]["item"]["nom"], "Two")
+        self.assertEqual([i["item"] for i in self.get(bob, "/api/shared/biblio/e")["items"]], [item])
+
+        # Hidden: only who manages the content still receives it
+        self.assertEqual(self.post("template", {"id": "e", "hidden": True}, bob)[0], 200)
+        self.assertEqual((items(""), list(items())), ({}, ["e"]))
+        self.assertEqual(self.post("template", {"id": "e", "hidden": False}, david)[0], 200)
+        self.assertEqual(list(items("")), ["e"])
+
+        # Deleted, then restored by someone else
+        self.assertEqual(change(bob, "restore")[0], 404, "Not deleted")
+        self.assertEqual(change(bob, "delete", v=items()["e"]["v"])[0], 200)
+        self.assertEqual((items(), gone()), ({}, ["Two"]))
+        self.assertEqual(change(david, "restore")[0], 200)
+        self.assertEqual((items()["e"]["item"]["nom"], gone()), ("Two", []))
+
+        # An id already in use, or that of a provided one, gets another one
+        for taken in ("e", "type-3", "modele-1"):
+            status, answer, _ = change(david, "add", taken, item={"id": taken, "nom": "Other"})
+            self.assertEqual(status, 200)
+            self.assertNotEqual(answer["id"], taken)
+        self.assertEqual(len(items()), 4)
+
+        # Taken back: private again, for the person who does it
+        self.assertEqual(change(bob, "take", v=items()["e"]["v"])[1], {"ok": True, "id": "e"})
+        self.assertEqual((mine(), gone()), ([{"id": "e", "nom": "Two"}], []))
+        self.assertNotIn("e", items())
+        self.assertEqual(change(david, "restore")[0], 404, "It was not deleted")
+
+        for wrong in (
+            {"action": "other"}, {"kind": "seances"}, {"id": "E!"}, {"id": None}, {"action": "add"}, {"action": "add", "item": {"id": "z"}}, {"action": "add", "item": []},
+        ):
+            self.assertEqual(self.post("shared", {"action": "delete", "kind": "biblio", "id": "e", **wrong}, david)[0], 400, wrong)
+        before = items()
+        status = 200
+        for i in range(9):
+            if status == 200:
+                status = change(david, "add", f"big{i}", item={"id": f"big{i}", "nom": "x" * 150_000})[0]
+        self.assertEqual((status, len(items()) - len(before)), (507, 3), "Nobody would receive what does not fit")
+
+    def test_move_of_what_administrators_shared(self):
+        david = self.admin()
+        for name in ("bob", "eve"):
+            self.post("register", {"name": name, "password": PASSWORD})
+            self.post("promote", {"name": name, "current": PASSWORD}, david)
+        self.process.kill()
+        self.process.wait()
+        # As an earlier version left it: bob is no longer an administrator, eve is deactivated
+        path = Path(self.folder.name) / "apnea-deck.db"
+        db = sqlite3.connect(path)
+        db.execute("ALTER TABLE accounts DROP COLUMN manager")
+        db.execute("UPDATE accounts SET admin=0 WHERE name='bob'")
+        db.execute("UPDATE accounts SET active=0, disabled=1 WHERE name='eve'")
+        ids = dict(db.execute("SELECT name, n FROM accounts"))
+        for name, kind, item_id, public in (
+            ("david", "biblio", "e", 1), ("david", "modeles", "m", 1), ("david", "biblio", "own", 0), ("david", "seances", "s", 1), ("bob", "biblio", "e", 1), ("eve", "modeles", "m", 1),
+        ):
+            content = json.dumps({"id": item_id, "nom": name, "enc": "Someone", **({"commun": True} if public else {})})
+            db.execute("INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,'2026',?)", (ids[name], kind, item_id, content, public))
+        db.commit()
+        db.close()
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        shared = self.get("", "/api/templates")
+        self.assertEqual(sorted((i["kind"], i["item"]["id"], i["item"]["nom"]) for i in shared["items"]), [("biblio", "e", "david"), ("modeles", "m", "david")])
+        self.assertNotIn("Someone", json.dumps(shared["items"]))
+        data = self.get(david)
+        self.assertEqual(([i["id"] for i in data["biblio"]], data["modeles"], len(data["seances"])), (["own"], [], 1))
+        self.assertEqual(sorted(data["supprimes"]), ["biblio/e", "modeles/m"])
+        self.assertEqual(self.get(david, "/api/deleted")["items"], [])
+        self.assertEqual(len(self.get("", "/api/public")), 1, "A public session stays public")
+        bob = self.post("login", {"name": "bob", "password": PASSWORD})[2]
+        self.assertEqual([i["nom"] for i in self.get(bob)["biblio"]], ["bob"], "Private, in their account")
+        db = sqlite3.connect(path)
+        rows = lambda: (db.execute("SELECT * FROM items ORDER BY n").fetchall(), db.execute("SELECT count(*) FROM revisions").fetchone())
+        before = rows()
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        self.assertEqual(rows(), before, "Only once")
+        db.close()
 
     def test_registration_needs_approval(self):
         self.restart(APNEA_DECK_ACCOUNTS="1")  # The default
