@@ -4915,7 +4915,110 @@ def navigation():
             server.kill()
 
 
-TESTS = [shared, navigation, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
+def computer():
+    """Wide window: menu on the left, a list and what is open side by side. Below 1000 px, the phone display."""
+    url = "http://localhost:8784"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8784"})
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, viewport={"width": 1366, "height": 768})
+            page.goto(url)
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            box = lambda selector: page.locator(selector).first.bounding_box()
+            right = lambda selector: box(selector)["x"] + box(selector)["width"]
+            opened = lambda: page.inner_text("[data-seance] > h2")
+            fits = lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+
+            def size(width, height=768):
+                page.set_viewport_size({"width": width, "height": height})
+                page.wait_for_timeout(150)
+
+            # Nothing yet: one page
+            assert page.locator("#accueil").count() and not page.locator("[data-seance], .attend").count() and fits()
+            page.evaluate("""() => {
+                const d = JSON.parse(localStorage.getItem('bassin-2')), day = n => { const t = new Date(Date.now() + n * 864e5); return new Date(t - t.getTimezoneOffset() * 6e4).toISOString().slice(0, 10) };
+                const ex = Array.from({length: 8}, (_, i) => ({id: 'e' + i, nom: 'Step ' + i, cat: 'Dynamique', min: 5, lignes: ['Calm']}));
+                d.seances = [['Later', 9], ['Next', 2], ...Array.from({length: 12}, (_, i) => ['Other ' + i, 20 + i])].map(([titre, n]) => ({id: titre, titre, enc: '', note: '', debut: '20:00', fin: '21:00', net: 1, disc: 'dynamique', date: day(n), ex: structuredClone(ex)}));
+                localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            page.reload()
+            for width in (1000, 1366, 1920):
+                size(width)
+                assert opened() == "Next" and fits(), width
+                assert right("#onglets") <= box("#accueil")["x"] + 1 and right("#accueil") <= box("[data-seance]")["x"] + 1, width
+                assert box("#accueil")["y"] == 0 and box("[data-seance]")["y"] == 0, width
+                start = box("#depart button")
+                assert start["y"] + start["height"] <= 768 and start["x"] >= right("#accueil"), width
+            size(1366)
+
+            # Another session, from the keyboard: the list keeps its place, and says which one is open
+            page.locator("#accueil [data-s='Other 9']").focus()
+            scrolled = page.evaluate("document.getElementById('accueil').scrollTop")
+            page.keyboard.press("Enter")
+            assert opened() == "Other 9" and scrolled > 0
+            assert page.evaluate("document.getElementById('accueil').scrollTop") == scrolled
+            assert page.evaluate("document.activeElement.dataset.s") == "Other 9" and page.locator("#accueil [aria-current]").count() == 1
+            page.evaluate("history.back()")
+            page.wait_for_timeout(200)
+            assert opened() == "Next", "Back to the list, with the next session"
+
+            # A narrower window keeps what is open and typed; a phone held sideways has the phone display
+            page.click("#accueil [data-s='Later']")
+            page.fill("#pd", "19:30")
+            page.dispatch_event("#pd", "change")
+            size(915, 412)
+            assert not page.locator("#accueil").count() and opened() == "Later" and page.input_value("#pd") == "19:30" and fits()
+            assert box("#onglets")["y"] > 300 and page.locator("text=‹ Retour").is_visible()
+            size(1366)
+            assert page.locator("#accueil").count() and opened() == "Later" and page.input_value("#pd") == "19:30"
+
+            # Edit: settings on the left, exercises on the right; then back beside the list, which follows
+            page.click("#actions >> text=Modifier")
+            assert right("#ti") < box(".ouvre")["x"] and abs(box(".cols > div:first-child")["y"] - box(".cols > div:last-child")["y"]) < 2
+            page.fill("#ti", "Renamed")
+            size(1100)
+            assert page.input_value("#ti") == "Renamed" and fits()
+            size(1366)
+            step_back(page)
+            assert opened() == "Renamed" and "Renamed" in page.inner_text("#accueil [aria-current]")
+            action(page, "Supprimer la séance")
+            page.click("text=Confirmer la suppression")
+            assert opened() == "Next" and "Renamed" not in page.inner_text("#accueil") and len(db()["seances"]) == 13
+
+            # Library: the list keeps its place. A form with changes waiting is left by its own buttons
+            page.click("#onglets >> text=Bibliothèque")
+            assert page.locator(".attend").count() and fits()
+            page.click("text=+ Nouvel exercice type")
+            page.fill("#nm", "Mine")
+            assert page.locator(".page[inert]").count() == 1 and page.locator("#onglets[inert]").count() == 1
+            page.click("button:text-is('Enregistrer')")
+            assert db()["biblio"][-1]["nom"] == "Mine" and not page.locator("[inert]").count()
+            entry = page.locator(".liste button", has_text="Demi-tours").first
+            entry.scroll_into_view_if_needed()
+            entry.click()
+            assert page.inner_text(".page + .page > h2") == "Demi-tours" and page.locator("#cherche").count() and page.locator("#onglets").count()
+            assert entry.is_visible() and right(".page[data-liste]") <= box(".page + .page")["x"] + 1 and fits()
+            size(800)
+            assert page.locator(".page").count() == 1 and page.inner_text(".page > h2") == "Demi-tours" and not page.locator("#onglets").count()
+            size(1366)
+            step_back(page)
+            page.click("button:text-is('Séances modèles')")
+            page.locator(".page[data-liste] .pile button").last.click()
+            assert page.locator("text=Créer une séance").is_visible() and page.locator(".page").count() == 2
+
+            # Beginner mode: no menu, the same two columns. Then the timer screen, alone
+            choose(page, "#menu", "debutant")
+            assert not page.locator("#onglets").count() and box("#accueil")["x"] == 0 and opened() == "Next" and fits()
+            page.click("text=Démarrer la séance")
+            assert page.locator("#live").count() and not page.locator("#accueil, #onglets, #pied").count()
+            assert not errors, errors
+        finally:
+            server.kill()
+
+
+TESTS = [shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
 
 
 def main():

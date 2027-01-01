@@ -18,6 +18,10 @@ Taken in English with the fictitious sessions of the demo.
 |---|---|---|---|
 | <img src="docs/screenshots/home.png" width="200" alt="Home page: today's session in a frame, the next ones, and three tabs at the bottom"> | <img src="docs/screenshots/session.png" width="200" alt="Session page: edit, print and other actions, the time slot, each exercise with its start time, and the start button always in sight at the bottom"> | <img src="docs/screenshots/breath-hold.png" width="200" alt="Poolside mode: blue timer during a breath-hold, with the safety instruction in red above it"> | <img src="docs/screenshots/recovery.png" width="200" alt="Poolside mode: green timer during a recovery, with the next breath-hold announced"> |
 
+On a computer, the list stays beside the open session:
+
+<img src="docs/screenshots/computer.png" width="840" alt="Wide window: menu on the left, list of sessions, and the open session with its times and the start button">
+
 The programme page of the printed sheet, which is followed by the safety page:
 
 <img src="docs/screenshots/printed-sheet.png" width="840" alt="Printed sheet in landscape: a table of the exercises with the safety advice, times and durations">
@@ -49,6 +53,7 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
 - **Export and import**: all your data in one file. An import never overwrites anything.
 - **Two layouts**: three tabs at the bottom (sessions, library, settings), or a beginner mode that hides cycles and the library. Chosen on each phone, without an account if need be. Nothing is deleted when the layout changes.
+- **Computer and large tablet**: from 1,000 pixels wide, the list stays beside the open session, exercise or template, and the edit page has two columns.
 - **Back button**: the one of the phone goes back to the previous page. During a session, it never leaves the timer.
 - **Dark display**: high contrast, for poorly lit pools. By default it follows the phone, light or dark. “Light” or “Dark” can be chosen on each phone.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
