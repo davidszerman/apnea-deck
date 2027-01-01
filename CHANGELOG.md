@@ -4,7 +4,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
-## 1.6.4
+## 1.6.3
 
 ### Added
 
@@ -13,12 +13,6 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - A safety text is always printed on this page and cannot be edited: “Never hyperventilate, never hold your breath without supervision.” The alert line cannot be edited either. The other provided texts do not change. (#41)
 - A message when the safety page is longer than one page. (#41)
 
-### Before updating
-
-- Back up the `data` folder. A table is added for the default texts, and existing sessions do not change. An earlier version ignores the new texts.
-
-## 1.6.3
-
 ### Changed
 
 - When editing an exercise, instructions and safety instructions are typed in two separate fields. Typing `!` is no longer needed; if it is typed, the line still counts as a safety one. After a change, the safety lines come after the other ones; an exercise whose instructions are not changed keeps its order. (#39)
@@ -26,7 +20,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Before updating
 
-- Back up the `data` folder. Stored data does not change.
+- Back up the `data` folder. A table is added for the default texts, and existing sessions do not change. An earlier version ignores the new texts.
 
 ## 1.6.2
 

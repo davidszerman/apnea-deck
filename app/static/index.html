@@ -391,6 +391,18 @@ const chr=c=>{if(!c)return null;const sig=c.sig?{sig:D(c.sig)}:{};if(c.t==="paus
 if(c.t==="distances"){const n=N(c.n,1,50),P=(l,f)=>{if(n>1&&!l?.length)throw 0;return L(l||[],50,f)};if(!c.dists?.length)throw 0;return{t:"distances",n,dists:L(c.dists,50,x=>N(x,1,DMAX)),...(c.insp?{insp:P(c.insp,x=>N(x,1,IMAX))}:{inter:P(c.inter,D)}),...(c.ecart?{ecart:D(c.ecart)}:{})}}
 if(c.t==="inspirations"){if(!c.durs?.length||!c.insp?.length)throw 0;return{t:"inspirations",n:N(c.n,2,50),durs:L(c.durs,50,D),insp:L(c.insp,50,x=>N(x,1,IMAX)),...sig}}
 if(c.t!=="series"||!c.durs?.length)throw 0;const n=N(c.n,1,50),repos=L(c.repos||[],50,D);if(n>1&&!repos.length)throw 0;return{t:"series",n,durs:L(c.durs,50,D),repos,bin:!!c.bin,...sig}};return{T,N,L,H,chr}})();
+/* Safety page of the printed sheet. s.secu keeps only the fields changed in this session, as lists of lines: the others follow the default texts.
+ communs.secu holds the defaults changed by the administrator, for each language. The provided ones are here.
+ Defined before the phone's copy of the public sessions is read, just below. */
+const FOURNIS={fr:{prerequis:["O2","POS","Sac de secours","Moyen de communication"],aCote:[],avant:["Pas d'hyperventilation"],pendant:["Sortir avant est toujours permis","On n'accélère pas pour finir"],sortie:["Appui, prise d'air qu'on garde, respiration","Signe OK + « OK tout va bien »"],probleme:["Sortir de l'eau, maintien des voies aériennes","Oxygène, DAE si besoin"],notes:[]},
+en:{prerequis:["Oxygen","Pool safety plan","First-aid kit","Means of communication"],aCote:[],avant:["No hyperventilation"],pendant:["Coming up early is always allowed","Never speed up to finish"],sortie:["Hold on, recovery breaths, breathe","OK sign + “I am OK”"],probleme:["Get out of the water, keep the airway open","Oxygen, AED if needed"],notes:[]}};
+const NOMSECU={prerequis:"Prérequis sécurité",aCote:"Prérequis sécurité, recommandations",avant:"Avant l'apnée",pendant:"Pendant l'apnée",sortie:"Protocole de sortie",probleme:"En cas de problème",notes:"Notes"};
+// Always printed, and not editable
+const TOUJOURS="Jamais d'hyperventilation, jamais d'apnée sans surveillance.",ALERTE="Alerte : poste de secours, 15 ou 112";
+// Only these fields can be empty. An empty safety field gets its default text back.
+const LIBRES=["aCote","notes"],SMAX=1000,lignesSecu=x=>x.slice(0,SMAX).split("\n").map(y=>y.trim()).filter(Boolean);
+const propreSecu=v=>{const o={};if(v&&typeof v==="object")for(const k in NOMSECU)if(Array.isArray(v[k])){const l=lignesSecu(v[k].filter(x=>typeof x==="string").join("\n"));if(l.length||LIBRES.includes(k))o[k]=l}return o};
+const avecSecu=s=>{const o=propreSecu(s.secu);return Object.keys(o).length?{secu:o}:{}};
 // larges: higher limits, for the user's own data
 const propre=(s,larges)=>{const{N,H,chr}=CONTROLE,z=larges?20:1,T=(x,n)=>CONTROLE.T(x,n*z),L=(x,n,f)=>CONTROLE.L(x,n*z,f);
 try{return{id:id(),titre:T(s.titre,200)||_("Séance"),disc:discipline(s),enc:T(s.enc,60),note:T(s.note,1000),debut:H(s.debut),fin:H(s.fin),...(s.niv?.length?{niv:L(s.niv,50,c=>{if(!CODE.test(c))throw 0;return c})}:{}),...avecSecu(s),ex:L(s.ex,100,e=>({id:id(),nom:T(e.nom,200),cat:CATS.includes(e.cat)?e.cat:"Autre",min:N(e.min,1,600),lignes:L(e.lignes||[],100,l=>T(l,1000)).filter(Boolean),ch:chr(e.ch)}))}}catch{return null}};
@@ -408,17 +420,6 @@ const SEA=en=>(en?[M1_EN,M2_EN]:[M1,M2]).map((m,i)=>({...lire(m),id:"modele-"+(i
 const NMAX={dist:1000,n:50,m:1000,inter:3600,stat:3600,puis:1000,puisT:3600,prof:300},CODE=/^[A-Z0-9]{2,8}$/;
 // What the server sends, without unexpected values
 const propreNiv=l=>(Array.isArray(l)?l:[]).filter(x=>CODE.test(x?.code)).map(x=>{const o={code:x.code};for(const k in NMAX)if(Number.isInteger(x[k])&&x[k]>0&&x[k]<=NMAX[k])o[k]=x[k];for(const k of["nom","autres"])if(typeof x[k]==="string")o[k]=x[k].slice(0,200);if(x.masque===true)o.masque=true;return o});
-/* Safety page of the printed sheet. s.secu keeps only the fields changed in this session, as lists of lines: the others follow the default texts.
- communs.secu holds the defaults changed by the administrator, for each language. The provided ones are here. */
-const FOURNIS={fr:{prerequis:["O2","POS","Sac de secours","Moyen de communication"],aCote:[],avant:["Pas d'hyperventilation"],pendant:["Sortir avant est toujours permis","On n'accélère pas pour finir"],sortie:["Appui, prise d'air qu'on garde, respiration","Signe OK + « OK tout va bien »"],probleme:["Sortir de l'eau, maintien des voies aériennes","Oxygène, DAE si besoin"],notes:[]},
-en:{prerequis:["Oxygen","Pool safety plan","First-aid kit","Means of communication"],aCote:[],avant:["No hyperventilation"],pendant:["Coming up early is always allowed","Never speed up to finish"],sortie:["Hold on, recovery breaths, breathe","OK sign + “I am OK”"],probleme:["Get out of the water, keep the airway open","Oxygen, AED if needed"],notes:[]}};
-const NOMSECU={prerequis:"Prérequis sécurité",aCote:"Prérequis sécurité, recommandations",avant:"Avant l'apnée",pendant:"Pendant l'apnée",sortie:"Protocole de sortie",probleme:"En cas de problème",notes:"Notes"};
-// Always printed, and not editable
-const TOUJOURS="Jamais d'hyperventilation, jamais d'apnée sans surveillance.",ALERTE="Alerte : poste de secours, 15 ou 112";
-// Only these fields can be empty. An empty safety field gets its default text back.
-const LIBRES=["aCote","notes"],SMAX=1000,lignesSecu=x=>x.slice(0,SMAX).split("\n").map(y=>y.trim()).filter(Boolean);
-const propreSecu=v=>{const o={};if(v&&typeof v==="object")for(const k in NOMSECU)if(Array.isArray(v[k])){const l=lignesSecu(v[k].filter(x=>typeof x==="string").join("\n"));if(l.length||LIBRES.includes(k))o[k]=l}return o};
-const avecSecu=s=>{const o=propreSecu(s.secu);return Object.keys(o).length?{secu:o}:{}};
 const cleCom="bassin-communs";let communs={masques:[],biblio:[],modeles:[],niveaux:[],secu:{}},brutCom="";
 const litCom=t=>{brutCom=t;const o={masques:[],biblio:[],modeles:[],niveaux:[],secu:{}};try{const d=JSON.parse(t);for(const l in FOURNIS)o.secu[l]=propreSecu(d.sheet?.[l]);o.niveaux=propreNiv(d.levels);o.masques=(d.hidden||[]).map(String);for(const{kind,item}of d.items||[]){if(kind==="modeles"){const s=propre(item);if(s?.ex.length)o.modeles.push({...s,enc:"",ajoute:true})}
 else if(kind==="biblio"){const e=propre({titre:"",debut:"20:00",fin:"21:00",ex:[item]})?.ex[0];if(e?.nom)o.biblio.push({...e,pour:pour(item),ajoute:true})}}}catch{}communs=o};
