@@ -34,7 +34,7 @@ def build(output, path, preview=False):
         '<meta name="referrer" content="no-referrer">',
     )
     page = replace(page, "<title>Bord de bassin</title>", f"<title>Apnea Deck {name}</title>")
-    for file in ("manifest.webmanifest", "icon.svg", "sw.js"):
+    for file in ("manifest.webmanifest", "icon.svg", "apple-touch-icon.png", "sw.js"):
         page = replace(page, f'"/{file}"', f'"{path}{file}"')
     if preview:
         # Every localStorage key of the app starts with "bassin-"
@@ -51,7 +51,8 @@ def build(output, path, preview=False):
     for icon in manifest["icons"]:
         icon["src"] = path + icon["src"].lstrip("/")
     (output / "manifest.webmanifest").write_text(json.dumps(manifest), encoding="utf-8")
-    (output / "icon.svg").write_bytes((STATIC / "icon.svg").read_bytes())
+    for icon in ("icon.svg", *(file.name for file in STATIC.glob("*.png"))):
+        (output / icon).write_bytes((STATIC / icon).read_bytes())
 
 
 if __name__ == "__main__":

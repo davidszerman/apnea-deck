@@ -29,6 +29,8 @@ FILES = {
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
+    # Made from icon.svg: the iPhone and some Android launchers need images. "maskable" leaves a margin for a round icon.
+    **{f"/{name}.png": (f"{name}.png", "image/png") for name in ("apple-touch-icon", "icon-192", "icon-512", "icon-maskable-512")},
 }
 # Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles,
 # and one item with the favourite and recent exercises

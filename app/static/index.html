@@ -2,7 +2,7 @@
 <html lang="fr"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Bord de bassin</title>
-<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icon.svg"><link rel="apple-touch-icon" href="/apple-touch-icon.png">
 <script>if(location.protocol!=="file:")navigator.serviceWorker?.register("/sw.js")</script>
 <script>
 // Display of this phone: "auto" follows the phone, by default, "" light when chosen, "sombre" dark. Applied before anything is drawn.
@@ -103,6 +103,7 @@ const sur=(txt,f)=>e=>{const b=e.currentTarget;if(b.dataset.ok){f();return}const
 /* ---------- langue ----------
  Les textes sont écrits en français dans le code. EN donne leur traduction, {0} et {1} sont remplacés. */
 const EN={
+"Installer l'application":"Install the app","Elle s'ouvre en plein écran depuis l'écran d'accueil, et fonctionne sans réseau.":"It opens full screen from the home screen, and works without a network.","Sur iPhone : touchez Partager, puis « Sur l'écran d'accueil », puis « Ajouter ».":"On iPhone: tap Share, then “Add to Home Screen”, then “Add”.","Ouvrez le menu du navigateur, puis « Installer » ou « Ajouter à l'écran d'accueil ».":"Open the browser menu, then “Install” or “Add to Home screen”.","Déjà installée ? Ouvrez-la depuis l'écran d'accueil.":"Already installed? Open it from the home screen.","Sur iPhone, l'application installée commence vide. Vos séances restent dans Safari : exportez-les d'abord, puis importez le fichier dans l'application.":"On iPhone, the installed app starts empty. Your sessions stay in Safari: export them first, then import the file in the app.","Sur iPhone, reconnectez-vous si l'application installée le demande.":"On iPhone, sign in again if the installed app asks for it.","Des changements ne sont pas encore envoyés. Attendez d'avoir du réseau avant d'installer.":"Some changes have not been sent yet. Wait for a network before installing.","Application installée.":"App installed.",
 "Favoris":"Favourites","Récents":"Recent","Ajouter aux favoris":"Add to favourites","Retirer des favoris":"Remove from favourites",
 "Jamais utilisé":"Never used","Utilisé 1 fois":"Used once","Utilisé {0} fois":"Used {0} times","Utilisé moins de 5 fois":"Used less than 5 times","Dernière utilisation : {0}":"Last used: {0}","Compté depuis le {0}":"Counted since {0}","Ajouté le {0}":"Added on {0}","Trier":"Sort","Ordre habituel":"Usual order","Les plus utilisés d'abord":"Most used first","Les moins utilisés d'abord":"Least used first",
 "Bibliothèque":"Library","Réglages":"Settings","Prochaine séance":"Next session","Ouvrir":"Open","Administration":"Administration","Chercher un exercice":"Search for an exercise","Aucun exercice trouvé.":"No exercise found.","Créer ma première séance":"Create my first session","Partez d'un modèle, adaptez-le à votre groupe, puis suivez la séance au bord du bassin.":"Start from a template, adapt it to your group, then follow the session at the poolside.","Présentation":"Layout","Trois onglets":"Three tabs","Mode débutant":"Beginner mode","Mode débutant : les cycles et la bibliothèque sont cachés, rien n'est supprimé.":"Beginner mode: cycles and the library are hidden, nothing is deleted.","Tout afficher":"Show everything","Séance en cours. Touchez « Fin » pour la terminer.":"Session in progress. Tap “End” to finish it.","Bilans ({0})":"Debriefs ({0})","Aide":"Help","Exercices":"Exercises","Menu":"Menu","exporter, importer":"export, import",
@@ -848,13 +849,30 @@ const accueil=deja=>{if(DEMO&&demoPerimee())videDemo();origine=null;depuis="";ch
 // Wide window: the next session beside the list, unless one is in progress
 const p=LARGE.matches&&!DB.cours&&miens("seances").filter(s=>!faite(s)&&prevue(s)>=a&&s.ex.length&&(!filtre||s.enc===filtre)).sort((x,y)=>cle(x)<cle(y)?-1:1)[0];
 if(p)prepare(p,true);else{montre(pageAccueil());onglets("seances");if(LARGE.matches&&(DB.seances.length||DB.bilans.length||DB.cycles.length))$("accueil").after(h("div",{cls:"attend"},nageur()))}if(lienAttente&&!DB.cours){queueMicrotask(()=>{if(lienAttente)ouvreLien()});return}if(deja!==true)recoit()};
+/* ---------- install the app ----------
+ invitation: the install window that some browsers offer, once, under their own conditions. It is kept until someone touches the button: the app never shows it by itself.
+ Elsewhere, and always on an iPhone, the button shows the steps. */
+let invitation=null,installee=false;
+addEventListener("beforeinstallprompt",e=>{e.preventDefault();invitation=e});
+addEventListener("appinstalled",()=>{invitation=null;installee=true;if($("reglages"))pageReglages()});
+const IOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||/Mac/.test(navigator.platform)&&navigator.maxTouchPoints>1;
+const ouverteSeule=()=>["standalone","fullscreen","minimal-ui"].some(m=>matchMedia(`(display-mode:${m})`).matches)||navigator.standalone===true;
+const installable=()=>/^http/.test(location.protocol)&&isSecureContext&&window===window.top&&!ouverteSeule();
+const installe=()=>{const enAttente=IOS&&API&&(DB.compte||acces==="non")&&attente().length>0,seul=!DEMO&&!DB.compte&&acces!=="non"&&G.some(g=>miens(g).length);
+pageDans("reglages",_("Installer l'application"),pageReglages,h("p",{},_("Elle s'ouvre en plein écran depuis l'écran d'accueil, et fonctionne sans réseau.")),enAttente&&h("p",{cls:"alerte",id:"attente"},_("Des changements ne sont pas encore envoyés. Attendez d'avoir du réseau avant d'installer.")),
+IOS&&seul&&h("div",{cls:"alerte"},h("p",{},_("Sur iPhone, l'application installée commence vide. Vos séances restent dans Safari : exportez-les d'abord, puis importez le fichier dans l'application.")),B(_("Exporter mes données"),exporteTout)),
+h("p",{},h("b",{},IOS?_("Sur iPhone : touchez Partager, puis « Sur l'écran d'accueil », puis « Ajouter »."):_("Ouvrez le menu du navigateur, puis « Installer » ou « Ajouter à l'écran d'accueil »."))),
+IOS&&DB.compte&&h("p",{},_("Sur iPhone, reconnectez-vous si l'application installée le demande.")),h("p",{},_("Déjà installée ? Ouvrez-la depuis l'écran d'accueil.")));
+if(enAttente)toutEnvoye().then(ok=>{if(ok)$("attente")?.remove()},()=>{})};
+// The window can only be used once. Refused or unavailable: the steps
+const proposeInstall=async()=>{const e=invitation;invitation=null;if(!e){installe();return}try{await e.prompt();if((await e.userChoice).outcome==="accepted")return}catch{}if($("reglages"))installe()};
 /* ---------- settings ---------- */
 const pageReglages=()=>{const refait=()=>{const y=scrollY;pageReglages();scrollTo(0,y)},admin=DB.compte?.admin,gere=peutGerer();
 page(_("Réglages"),accueil,carteCompte(),champ(_("Encadrant sur ce téléphone"),{id:"moi",value:DB.moi||"",placeholder:_("Votre prénom"),onchange:e=>{DB.moi=e.target.value.trim().slice(0,40);garde()}}),
 h("label",{id:"reglages"},_("Présentation"),h("select",{id:"menu",onchange:e=>{choisitMenu(e.target.value);refait()}},[["onglets","Trois onglets"],["debutant","Mode débutant"]].map(([v,n])=>h("option",{value:v,selected:v===menu},_(n))))),
 h("label",{},"Langue / Language",h("select",{id:"langue",onchange:e=>{DB.lang=e.target.value;garde();refait()}},LANGUES.map(([v,n])=>h("option",{value:v,selected:v===langue()},n)))),
 h("label",{},_("Affichage"),h("select",{id:"vue",onchange:e=>{vue=e.target.value;try{localStorage.setItem(cleVue,vue)}catch{}applique()}},[["auto","Automatique"],["","Clair"],["sombre","Sombre"]].map(([v,n])=>h("option",{value:v,selected:v===vue},_(n))))),
-h("div",{style:"margin-top:18px"},rang(_("Mes données"),_("exporter, importer"),donnees),enLigne()&&rang(_("Supprimés récemment"),"",supprimes)),
+h("div",{style:"margin-top:18px"},rang(_("Mes données"),_("exporter, importer"),donnees),enLigne()&&rang(_("Supprimés récemment"),"",supprimes),installee?h("p",{cls:"avis",role:"status"},_("Application installée.")):installable()&&rang(_("Installer l'application"),_("Elle s'ouvre en plein écran depuis l'écran d'accueil, et fonctionne sans réseau."),proposeInstall)),
 gere&&[h("h2",{},_("Administration")),admin&&rang(_("Gérer les comptes"),"",()=>{filtreComptes={q:"",etat:""};comptes()}),rang(_("Objectifs par niveau"),"",objectifs),rang(_("Page sécurité"),"",()=>secuCommune())],API&&h("p",{id:"version",style:"margin-top:28px"},_("Version {0}",document.documentElement.dataset.version||_("version de développement"))));onglets("reglages",pageReglages)};
 // La copie prend le nom de l'encadrant de ce téléphone et se place juste après l'originale.
 const double=s=>{const c=sansIssu(copie(s));c.id=id();c.titre+=_(" (copie)");if(DB.moi)c.enc=DB.moi;delete c.public;delete c.date;delete c.faite;delete c.repris;DB.seances.splice(DB.seances.indexOf(s)+1,0,c);garde();edite(c)};

@@ -86,6 +86,19 @@ class ServerTest(ServerCase):
         for path in ("/server.py", "/../server.py", "/apnea-deck.db"):
             self.assertEqual(self.request("GET", path)[0], 404, path)
 
+    def test_icons(self):
+        """Each image has the size that is announced, and is served as a PNG."""
+        manifest = json.loads(self.request("GET", "/manifest.webmanifest")[1])
+        sizes = {icon["src"]: int(icon["sizes"].split("x")[0]) for icon in manifest["icons"] if icon["type"] == "image/png"}
+        self.assertEqual(sorted(sizes.values()), [192, 512, 512])
+        self.assertEqual([i["src"] for i in manifest["icons"] if i.get("purpose") == "maskable"], ["/icon-maskable-512.png"])
+        for path, size in {**sizes, "/apple-touch-icon.png": 180}.items():
+            with self.open(self.url + path) as answer:
+                content = answer.read()
+                self.assertEqual(answer.headers["Content-Type"], "image/png")
+            self.assertEqual(content[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual((int.from_bytes(content[16:20]), int.from_bytes(content[20:24])), (size, size), path)
+
     def test_create_update_delete(self):
         self.assertEqual(self.request("PUT", "/api/seances/a", {"id": "a", "titre": "One"})[0], 200)
         self.assertEqual(self.request("PUT", "/api/seances/a", {"id": "a", "titre": "Two"})[0], 200)

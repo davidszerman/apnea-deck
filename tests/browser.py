@@ -3368,7 +3368,7 @@ Calm
             # Imported offline while another phone had changed the same session: both are kept
             c = phone()
             ready(c, url)
-            assert choose(c, content).startswith("5 nouveaux")
+            assert choose(c, content).startswith("6 nouveaux")
             c.click("text=Importer >> nth=-1")
             edit_row(b.locator(".ligne").first)
             b.fill("#ti", "Changed by b")
@@ -3971,6 +3971,14 @@ def demo():
                 page.clock.install(time=moment)
                 page.goto(url)
                 return page
+
+            # Each demo has its own icons, at its own path
+            for path in ("/apnea-deck/", "/apnea-deck/preview/"):
+                site = Path(folder + path)
+                icons = [icon["src"] for icon in json.loads((site / "manifest.webmanifest").read_text())["icons"]]
+                assert len(icons) == 4 and f'rel="apple-touch-icon" href="{path}apple-touch-icon.png"' in (site / "index.html").read_text(encoding="utf-8")
+                for icon in (*icons, path + "apple-touch-icon.png"):
+                    assert icon.startswith(path) and Path(folder + icon).stat().st_size > 300, icon
 
             errors, requests = [], []
             data = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
@@ -5548,6 +5556,133 @@ def favourites():
             server.wait()
 
 
+def installation():
+    """The button that installs the app, and the steps where the browser has no install window."""
+    url = "http://localhost:8804"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8804"}
+        browser, errors = p.chromium.launch(args=["--no-proxy-server"]), []
+        iphone = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
+        # What the browser gives when the app can be installed. Its window cannot be shown here.
+        offer = """outcome => { const e = new Event("beforeinstallprompt", {cancelable: true}); window.shown = 0;
+            e.prompt = async () => { window.shown++ }; e.userChoice = Promise.resolve({outcome}); return dispatchEvent(e) }"""
+
+        def phone(language="fr-FR", **options):
+            page = browser.new_context(**{"viewport": {"width": 320, "height": 700}, "locale": language, "accept_downloads": True, **options}).new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            return page
+
+        def steps(page, name="Installer l'application"):
+            open_settings(page)
+            page.locator("button.rang", has_text=name).click()
+            page.wait_for_selector(f"h2:has-text(\"{name}\")")
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320
+            return page.inner_text(".page")
+
+        empty, apart, menu = "l'application installée commence vide", "Des changements ne sont pas encore envoyés", "Ouvrez le menu du navigateur"
+        start = lambda **settings: subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**env, **settings})
+        server = start()
+        try:
+            wait_until_ready(server, url)
+            page = phone()
+            ready(page, url)
+            # Not available: the steps. Nothing about the iPhone
+            text = steps(page)
+            assert menu in text and "Déjà installée ?" in text and "iPhone" not in text
+            # The browser does not show its own message, and the app neither
+            assert page.evaluate(offer, "dismissed") is False, "The default message of the browser is stopped"
+            go_home(page)
+            assert page.evaluate("window.shown") == 0
+            # Refused: the steps, and the window is not asked for twice
+            text = steps(page)
+            assert page.evaluate("window.shown") == 1 and menu in text
+            steps(page)
+            assert page.evaluate("window.shown") == 1
+            # Accepted, then installed: the button leaves
+            page.evaluate(offer, "accepted")
+            open_settings(page)
+            page.click("button.rang:has-text('Installer')")
+            page.wait_for_timeout(200)
+            assert page.evaluate("window.shown") == 1 and page.locator("#reglages").count() == 1
+            page.evaluate("dispatchEvent(new Event('appinstalled'))")
+            assert page.locator("button.rang:has-text('Installer')").count() == 0 and page.locator("text=Application installée.").count() == 1
+
+            # In the installed app, and in a page inside another one: no button
+            alone = phone()
+            alone.add_init_script("const m = matchMedia; window.matchMedia = q => /standalone/.test(q) ? {matches: true} : m.call(window, q)")
+            ready(alone, url)
+            assert open_settings(alone).locator("button.rang:has-text('Installer')").count() == 0
+            frame = phone()
+            inside = phone()
+            inside.add_init_script("Object.defineProperty(window, 'isSecureContext', {value: false})")
+            ready(inside, url)
+            assert open_settings(inside).locator("button.rang:has-text('Installer')").count() == 0, "Without HTTPS"
+            frame.goto(url + "/health")
+            frame.evaluate("""() => { document.body.innerHTML = '<iframe src="/" width="320" height="600"></iframe>' }""")
+            inner = frame.frame_locator("iframe")
+            inner.locator("#onglets button >> nth=2").click()
+            inner.locator("#menu").wait_for()
+            assert inner.locator("button.rang:has-text('Installer')").count() == 0
+
+            # iPhone, accounts off: the sessions come from the server
+            apple = phone(user_agent=iphone)
+            ready(apple, url)
+            new_session(apple)
+            apple.click("text=Apnée dynamique")
+            apple.click("text=Séance vide")
+            sent(apple)
+            text = steps(apple)
+            assert "touchez Partager" in text and menu not in text and empty not in text and apart not in text
+            # With a change that was not sent
+            apple.context.set_offline(True)
+            edit_row(go_home(apple).locator(".ligne").first)
+            apple.fill("#ti", "Changed")
+            assert apart in steps(apple)
+            apple.context.set_offline(False)
+            # An iPad says that it is a Mac
+            ipad = phone(has_touch=True)
+            ipad.add_init_script("Object.defineProperty(navigator, 'platform', {get: () => 'MacIntel'}); Object.defineProperty(navigator, 'maxTouchPoints', {get: () => 5})")
+            ready(ipad, url)
+            assert "touchez Partager" in steps(ipad)
+        finally:
+            server.terminate()
+            server.wait()
+
+        settings = {"APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = start(APNEA_DECK_DATA=folder + "/accounts", **settings)
+        try:
+            wait_until_ready(server, url)
+            subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env={**env, **settings, "APNEA_DECK_DATA": folder + "/accounts"}, capture_output=True, check=True)
+            apple = phone("en-GB", user_agent=iphone, color_scheme="dark")
+            ready(apple, url)
+            assert "the installed app starts empty" not in steps(apple, "Install the app"), "Nothing to lose yet"
+            new_session(apple)
+            apple.click("text=Dynamic apnea")
+            apple.click("text=Empty session")
+            text = steps(apple, "Install the app")
+            assert "the installed app starts empty" in text and "sign in again" not in text
+            if os.environ.get("SHOTS"):
+                apple.screenshot(path=Path(os.environ["SHOTS"], "install-iphone.png"))
+            assert json.loads(Path(download(apple, "Export my data").path()).read_text())["seances"]
+            apple.evaluate("""async () => { await fetch("/api/account/register", {method: "POST", body: JSON.stringify({name: "bob", password: "bob's password"}),
+                headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}}) }""")
+            ready(apple, url)
+            signed_in(apple, "bob")
+            sent(apple)
+            text = steps(apple, "Install the app")
+            assert "sign in again" in text and "starts empty" not in text and "not been sent" not in text
+            # Beginner mode has the same settings
+            choose(apple, "#menu", "debutant")
+            apple.click("button:text-is('Settings')")
+            assert apple.locator("button.rang:has-text('Install the app')").count() == 1
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.terminate()
+            server.wait()
+
+
 def navigation():
     """Back button of the phone, tabs, and the three layouts."""
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
@@ -6211,7 +6346,7 @@ def late_answer():
             server.wait()
 
 
-TESTS = [use_count, favourites, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
+TESTS = [use_count, favourites, installation, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
 
 
 def main():
