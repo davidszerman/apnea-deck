@@ -4,6 +4,12 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Changed
+
+- “Manage accounts” is now in the settings, under “Administration”, with the other pages of the administrator, instead of “My account”.
+- “My account” shows the first name, last name and e-mail address directly, and they are changed there. A new address still needs the password and a link to confirm it.
+- Administrator's forms in French and English show the language of the app first, and the other one on demand (“Other language to change”). A text changed in one language only is pointed out.
+
 ## 1.7.0
 
 **Before updating: back up the `data` folder.** The database gets one more table and three more columns at startup. Nothing already saved changes. Reload the page on each phone.
