@@ -1919,7 +1919,11 @@ def goals_text():
             card.locator("text=Modifier").click()
             assert (admin.input_value("#av-fr"), admin.input_value("#av-en")) == (provided, provided_en)
             admin.fill("#av-fr", "Nouveau défaut. Jamais seul.")
+            one_only = admin.locator("text=Un texte n'est changé que dans une langue")
+            assert one_only.is_visible() and not admin.is_visible("#av-en"), "The other language keeps the old text"
+            admin.select_option("#autre-langue", "en")
             admin.fill("#av-en", "")
+            assert not one_only.is_visible()
             shot(admin, "goals-text-admin-form")
             admin.click("button:text-is('Enregistrer')")
             card.locator("text=Nouveau défaut. Jamais seul.").wait_for()
@@ -2233,6 +2237,8 @@ def safety_page():
             admin.fill("#sc-fr-pendant", "Remonter dès que besoin")
             admin.fill("#sc-fr-avant", "Nouveau texte")
             admin.fill("#sc-fr-sortie", "")
+            assert not admin.is_visible("#sc-en-notes")
+            admin.select_option("#autre-langue", "en")
             admin.fill("#sc-en-notes", "English note")
             admin.click("button:text-is('Enregistrer')")
             admin.locator("text=Textes enregistrés.").wait_for()
@@ -4542,9 +4548,14 @@ def provided_exercises():
             david.click("text=Position avec planche")
             david.click("text=Modifier pour tous")
             assert david.input_value("#nm-en") == "Body position with a kickboard" and david.input_value("#ls-en") == "Safety by the previous diver"
+            assert david.is_visible("#nm-fr") and not david.is_visible("#nm-en"), "The language of the app first"
+            shot(david, "one-language")
+            david.select_option("#autre-langue", "en")
             david.fill("#nm-en", "")
+            david.select_option("#autre-langue", "")
             button(david, "Enregistrer").click()
             david.wait_for_selector("text=Remplissez le nom en français et en anglais.")
+            assert david.is_visible("#nm-en"), "The name to fill in is shown"
             david.fill("#nm-fr", "Planche")
             david.fill("#nm-en", "Kickboard")
             david.fill("#mi", "12")
@@ -4552,6 +4563,7 @@ def provided_exercises():
             button(david, "Enregistrer").click()
             check = david.locator("#verif")
             assert check.locator("h3").all_inner_texts() == ["En anglais"] and "Safety by the previous diver" in check.inner_text() and "Aucune" in check.inner_text()
+            assert "L'autre garde l'ancien" in check.inner_text(), "Changed in one language only"
             shot(david, "safety")
             # Changed again after the comparison: it is shown again, and nothing has been sent
             david.fill("#ls-en", "Another one")
