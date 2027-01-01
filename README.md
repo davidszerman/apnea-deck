@@ -36,7 +36,7 @@ It runs without a server, so it does not show accounts, public sessions or earli
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
 - **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
 - **Export and import**: all your data in one file. An import never overwrites anything.
-- **Dark display**: high contrast, for poorly lit pools. Light by default, set on each phone.
+- **Dark display**: high contrast, for poorly lit pools. By default it follows the phone, light or dark. “Light” or “Dark” can be chosen on each phone.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 
 ## Safety

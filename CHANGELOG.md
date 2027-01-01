@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Changed
+
+- The display is “Automatic” by default: light or dark, like the phone. A phone where “Light” or “Dark” was chosen keeps it. The demo also goes back to “Automatic” when it is reset.
+
 ## 1.6.5
 
 **Before updating: back up the `data` folder.** The durations already saved are converted, as explained under “Changed”. An earlier version does not know the separate setup time and shows shorter sessions.
