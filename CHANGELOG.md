@@ -14,6 +14,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - The back button of the phone goes back to the previous page instead of leaving the app. During a session it never leaves the timer, and the incident instructions stay. (#70)
 - Three tabs at the bottom of the screen: sessions, library and settings. Each phone can choose a beginner mode instead, under “Layout”, without an account and without a network. Tabs are hidden during a session. (#72)
 - A search field in the exercise library. (#72)
+- On a window at least 1,000 pixels wide, the menu is on the left, and the list of sessions stays beside the open one. The library works the same way, and the edit page has two columns. The timer screen does not change. (#80)
 - People can add their first and last name in “My account”. Only they and the administrators can see them. (#73)
 - “Manage accounts” shows the names and the creation date of each account, with a search and a filter by state. (#73)
 - The administrator can write to one, several or all of the people who agreed to it. The box is not ticked for existing accounts. Each person gets their own e-mail, and no copy is kept. (#73)
