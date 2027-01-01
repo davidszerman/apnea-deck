@@ -16,12 +16,15 @@ It runs without a server, so it does not show accounts, public sessions or earli
 - **Schedule and history**: give a session an optional date, see what is coming up and what has been done. A finished session is marked as done.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
-- **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. A setup time is added. For planning only, never a start signal.
+- **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. For planning only, never a start signal.
+- **Setup time**: added to the duration of every exercise, 2 minutes by default, and counted in the total, the times and the printed sheet. Introductions, conclusions and recoveries have none, and each exercise can have its own value. The session page shows in yellow when less than 10 minutes of the time slot are left, and in red when the exercises do not fit.
 - **Beeps and getting ready**: in dynamic, a reminder says that the beep is only for the first diver of each set. Each exercise can leave some time to get ready before the first start.
+- **Readable in the water**: blue for a breath-hold, green for a recovery, a yellow frame for the last 10 seconds. The colour stays neutral when the timer counts down to the next start. Without a timer, the time left in the step is shown in large type.
+- **Earlier beep**: three short beeps end each countdown. Each session can add one 5 or 10 seconds before the end.
 - **Voice announcements**: off by default, set for each session. A voice of the phone announces the starts, the time left and the last set, on top of the beeps. It does not replace supervision.
 - **Timer that survives**: it keeps running while the programme is open, and comes back paused, at the same place, if the page reloads.
 - **Training cycles**: group sessions towards a goal, and see how many are done and which one is next.
-- **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
+- **Templates**: start from a provided session or exercise, or save your own from an open session. With accounts, the administrator can offer templates to everyone.
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session, and those of the session type on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session. Instructions and safety instructions have separate fields.
 - **Optional debrief**: note what was done, skipped, changed or replaced. The time and exercise of a reported incident are already there, and can be removed.
