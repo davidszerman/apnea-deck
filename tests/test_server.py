@@ -329,7 +329,7 @@ class AccountsTest(ServerCase):
             {"id": "type-3"}, {**order, "deleted": True}, {**order, "id": "type-0"}, {**order, "id": "modele-1"}, {**order, "base": None},
             {"id": "type-3", "deleted": "yes"}, {"id": "type-1", "deleted": True},
             *({**order, "exercise": {**new, **part}} for part in (
-                {"min": 0}, {"min": True}, {"mep": 31}, {"mep": None}, {"pour": "x"}, {"ch": []}, {"cat": ""}, {"en": None}, {"en": words(" ")},
+                {"min": 0}, {"min": True}, {"mep": 31}, {"mep": None}, {"pour": "x"}, {"ch": []}, {"cat": ""}, {"en": None}, {"fr": words(""), "en": words(" ")}, {"en": words("x" * 201)},
                 {"en": {"nom": "No lines"}}, {"fr": {"nom": "A", "lignes": [1]}}, {"fr": {"nom": "A", "lignes": ["x" * 1001]}},
                 {"fr": {"nom": "A", "lignes": ["x" * 1000] * 50}})),
         ):
@@ -349,6 +349,48 @@ class AccountsTest(ServerCase):
         self.assertEqual(change({"id": "type-3", "exercise": None}), 200)
         self.assertEqual(read(david), [])
         self.assertEqual(change({"id": "type-1", **{k: order[k] for k in ("exercise", "base")}}), 200, "The introduction can be changed")
+
+    def test_provided_exercise_in_one_language(self):
+        david = self.admin()
+        words = lambda name, *lines: {"nom": name, "lignes": list(lines)}
+        base = {"cat": "Statique", "min": 5, "pour": "deux", "ch": None, "fr": words("Ancien", "! Seul"), "en": words("Old")}
+        new = {**base, "en": words("")}
+        self.assertEqual(self.post("exercise", {"id": "type-3", "exercise": new, "base": base}, david)[0], 200)
+        self.assertEqual(self.get("", "/api/templates")["exercises"], [{"id": "type-3", **new}])
+
+    def test_provided_sessions(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        read = lambda cookie="": self.get(cookie, "/api/templates")["sessions"]
+        change = lambda body, cookie=david: self.post("sessiontemplate", body, cookie)[0]
+        exercise = {"cat": "Statique", "min": 5, "pour": "deux", "ch": None, "fr": {"nom": "Calme", "lignes": ["! Surveiller"]}, "en": {"nom": "", "lignes": []}}
+        base = {"disc": "statique", "debut": "21:00", "fin": "22:30", "fr": {"titre": "Ancien", "note": ""}, "en": {"titre": "Old", "note": ""}, "ex": [exercise]}
+        new = {**base, "niv": ["A1"], "fr": {"titre": "Nouveau", "note": "Doux"}, "en": {"titre": "", "note": ""}, "ex": [exercise, exercise]}
+        order = {"id": "modele-1", "session": new, "base": base}
+
+        self.assertEqual(read(), [])
+        for cookie, status in ((bob, 403), (None, 401)):
+            self.assertEqual(change(order, cookie), status)
+            self.assertEqual(change({"id": "modele-1", "deleted": True}, cookie), status)
+        for wrong in (
+            {"id": "modele-1"}, {**order, "deleted": True}, {**order, "id": "type-1"}, {**order, "base": None}, {"id": "modele-1", "deleted": 1},
+            *({**order, "session": {**new, **part}} for part in (
+                {"disc": "x"}, {"debut": "25:00"}, {"fin": None}, {"niv": "A1"}, {"niv": ["<b>"]}, {"fr": None}, {"fr": {"titre": " ", "note": ""}},
+                {"fr": {"titre": "A", "note": "x" * 1001}}, {"ex": []}, {"ex": [exercise] * 101}, {"ex": [{**exercise, "min": 0}]}, {"ex": None})),
+        ):
+            self.assertEqual(change(wrong), 400, wrong)
+        self.assertEqual(read(david), [])
+
+        self.assertEqual(change({**order, "session": {**new, "other": "ignored"}}), 200)
+        self.assertEqual((read(), read(bob)), ([{"id": "modele-1", **new}],) * 2)
+        self.assertEqual(read(david), [{"id": "modele-1", **new, "base": base}])
+        self.assertEqual(change({"id": "modele-1", "deleted": True}), 200)
+        self.assertEqual(read(bob), [{"id": "modele-1", "deleted": True}])
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        self.assertEqual(change({"id": "modele-1", "deleted": False}), 200)
+        self.assertEqual(read(), [{"id": "modele-1", **new}])
+        self.assertEqual(change({"id": "modele-1", "session": None}), 200)
+        self.assertEqual(read(david), [])
 
     def test_sheet_texts(self):
         david = self.admin()
