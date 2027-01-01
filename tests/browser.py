@@ -2995,7 +2995,146 @@ def get_ready():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready]
+def demo():
+    """The page made for GitHub Pages, served as static files under /apnea-deck/."""
+    root = SERVER.parent.parent
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        subprocess.run([sys.executable, str(root / "demo" / "build.py"), folder + "/apnea-deck"], check=True)
+        server = subprocess.Popen([sys.executable, "-m", "http.server", "8790", "--bind", "127.0.0.1", "--directory", folder], stderr=subprocess.DEVNULL)
+        url = "http://localhost:8790/apnea-deck/"
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for _ in range(300):
+                try:
+                    opener.open(url, timeout=5).close()
+                    break
+                except OSError:
+                    time.sleep(0.1)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+
+            def visit(moment, timezone="Europe/Paris"):
+                """Opens the demo at this moment, on a phone in French."""
+                context = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", timezone_id=timezone, service_workers="block", accept_downloads=True)
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+                page.on("request", lambda r: requests.append(r.url))
+                page.set_default_timeout(8000)
+                page.clock.install(time=moment)
+                page.goto(url)
+                return page
+
+            errors, requests = [], []
+            data = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            instructor = lambda page: page.input_value("#moi")
+
+            def change(page, name="Changed"):
+                page.fill("#moi", name)
+                page.press("#moi", "Tab")
+                assert instructor(page) == name
+
+            def at(page, moment):
+                page.clock.set_system_time(moment)
+                page.reload()
+
+            # Examples, in English on a phone in French
+            page = visit("2027-06-10T12:00:00+02:00")
+            assert page.evaluate("document.documentElement.lang") == "en"
+            banner = page.inner_text("#demo")
+            assert "Demo. Your changes are erased every day at 1 am (Paris time). Do not enter names or health information. Never hold your breath in water without direct supervision." in banner
+            home = page.inner_text("#app")
+            assert "1 session done out of 3" in home and "Upcoming" in home and "Done (1)" in home
+            assert "stay on this phone" in home and "anyone who has the address" not in home
+            for missing in ("Connecting", "Sign in", "Public sessions", "Recently deleted"):
+                assert missing not in home, missing
+            before = data(page)
+            assert [s["date"] for s in before["seances"]] == ["2027-06-03", "2027-06-13", "2027-06-20"]
+            page.click("button:has-text('June 2027')")
+            assert "3 breath-holds instead of 4, to keep time for feedback." in page.input_value("textarea >> nth=0")
+            assert page.locator("text=Earlier versions").count() == 0
+            page.click("text=‹ Back")
+            page.click("button:has-text('Turns and hypercapnia')")
+            page.click("text=Print, PDF or Word")
+            with page.expect_download() as download:
+                page.click("text=Download as PDF")
+            assert "2027-06-13" in download.value.suggested_filename
+            page.goto(url)
+            page.select_option("#langue", "fr")
+            assert "Jamais d'apnée dans l'eau sans surveillance directe." in page.inner_text("#demo")
+
+            # By hand, after a confirmation
+            page.evaluate("localStorage.setItem('other', '1')")
+            page.select_option("#vue", "sombre")
+            change(page)
+            page.click("text=Réinitialiser la démo")
+            assert instructor(page) == "Changed"
+            page.click("text=Effacer vos changements, sûr ?")
+            assert instructor(page) == "Demo instructor" and "Reset demo" in page.inner_text("#demo")
+            assert page.evaluate("[localStorage.getItem('other'), localStorage.getItem('bassin-affichage')]") == ["1", None]
+            page.context.close()
+
+            # 1 am in Paris, in summer and in winter, on the nights when the clocks change, and from another time zone
+            for zone, start, kept, erased in (
+                ("Europe/Paris", "2027-07-01T20:00:00+02:00", "2027-07-02T00:59:00+02:00", "2027-07-02T01:00:30+02:00"),
+                ("Europe/Paris", "2027-01-10T20:00:00+01:00", "2027-01-11T00:59:00+01:00", "2027-01-11T01:00:30+01:00"),
+                ("America/Montreal", "2027-07-01T20:00:00+02:00", "2027-07-02T00:59:00+02:00", "2027-07-02T01:00:30+02:00"),
+                ("Europe/Paris", "2027-03-28T01:30:00+01:00", "2027-03-28T03:30:00+02:00", "2027-03-29T01:00:30+02:00"),
+                ("Europe/Paris", "2027-10-31T01:30:00+02:00", "2027-10-31T02:30:00+01:00", "2027-11-01T01:00:30+01:00"),
+            ):
+                page = visit(start, zone)
+                change(page)
+                at(page, kept)
+                assert instructor(page) == "Changed", (zone, kept)
+                at(page, erased)
+                assert instructor(page) == "Demo instructor", (zone, erased)
+                page.context.close()
+
+            # Coming back to a page left open
+            page = visit("2027-06-10T23:00:00+02:00")
+            change(page)
+            page.clock.set_system_time("2027-06-11T08:00:00+02:00")
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            assert instructor(page) == "Demo instructor"
+
+            # Never during a session or an unfinished debrief
+            page.clock.set_system_time("2027-06-11T23:50:00+02:00")
+            change(page)
+            page.click("button:has-text('Relaxation and static 2')")
+            page.click("text=Start the session")
+            at(page, "2027-06-12T01:10:00+02:00")
+            page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+            assert data(page)["cours"]["vue"] == "live" and data(page)["moi"] == "Changed"
+            page.evaluate("""() => { const d = JSON.parse(localStorage.getItem("bassin-2")); d.cours.vue = "bilan"; localStorage.setItem("bassin-2", JSON.stringify(d)) }""")
+            page.reload()
+            assert data(page)["cours"] and data(page)["moi"] == "Changed"
+            # ... unless it was left for more than 24 hours
+            at(page, "2027-06-12T23:49:00+02:00")
+            assert data(page)["cours"]
+            at(page, "2027-06-12T23:51:00+02:00")
+            assert data(page)["cours"] is None and instructor(page) == "Demo instructor"
+            page.context.close()
+
+            assert not errors, errors
+            # Nothing but the page and its icons: no server, no other site
+            assert {r for r in requests if not r.startswith("blob:")} <= {url, url + "icon.svg", url + "manifest.webmanifest", url + "sw.js"}, set(requests)
+
+            # Offline after the first visit
+            context = browser.new_context(locale="fr-FR")
+            page = context.new_page()
+            page.goto(url)
+            page.evaluate("navigator.serviceWorker.ready.then(() => 1)")
+            until(page, "() => caches.open('apnea-deck-demo-1').then(c => c.keys()).then(k => k.length === 3)")
+            server.kill()
+            server.wait()
+            page.reload()
+            assert "Reset demo" in page.inner_text("#demo")
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
 
 
 def main():

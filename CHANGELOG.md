@@ -8,6 +8,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - In dynamic, a sentence says that the beep is only for the first diver, and when the others start. It is shown in the exercise form and under the timer. The safety reminders do not change. (#43)
 - “Time to get ready before the first start” in each exercise, for every timer except the countdown: none by default, 10 minutes at most. “Start without waiting” skips it. In texts: `préparation 0:30` or `ready 0:30` at the end of the timer line. (#43)
+- An English demo for GitHub Pages, without a server: each visitor has their own, in their browser, and it starts afresh every day at 1 am, Paris time. `demo/build.py` prepares it from the page of the app, and a workflow publishes it after each release. Installed apps do not change. (#46)
 
 ### Changed
 
