@@ -75,6 +75,30 @@ def stored():
         return json.load(r)
 
 
+def pdf_pages(path):
+    """Check the structure of a PDF made by the app, and return the text of each page. A wrapped text gives several lines."""
+    data = Path(path).read_bytes()
+    assert data.startswith(b"%PDF-1.4") and data.endswith(b"%%EOF\n")
+    start = int(re.search(rb"startxref\n(\d+)", data)[1])
+    assert data[start:start + 4] == b"xref"
+    for number, offset in enumerate(re.findall(rb"(\d{10}) 00000 n", data[start:]), 1):
+        assert data[int(offset):].startswith(b"%d 0 obj" % number), "Right positions in the file"
+    boxes = re.findall(rb"/MediaBox\[0 0 ([\d.]+) ([\d.]+)\]", data)
+    assert set(boxes) == {(b"841.89", b"595.28")}, "A4 landscape"
+    streams = re.findall(rb"/Length (\d+)>>\nstream\n(.*?)\nendstream", data, re.S)
+    assert len(streams) == len(boxes) and all(int(size) == len(content) for size, content in streams)
+    for _, content in streams:
+        for x, y in re.findall(rb"rg ([\d.-]+) ([\d.-]+) Td", content):
+            assert 28 <= float(x) <= 814 and 28 <= float(y) <= 567, "Inside the margins"
+    return ["\n".join(bytes.fromhex(t.decode()).decode("cp1252") for t in re.findall(rb"<([0-9a-f]*)> Tj", content)) for _, content in streams]
+
+
+def download(page, button):
+    with page.expect_download() as result:
+        page.click(f"button:text-is('{button}')")
+    return result.value
+
+
 def shared():
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
         env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8765"}
@@ -1385,7 +1409,10 @@ def levels():
 
             # Printed sheet, Word file, text, template, copy
             page.click("text=Imprimer, PDF ou Word")
-            assert "Statique : 2:00" in page.inner_text("#fiche") and safety in page.inner_text("#fiche")
+            # A dynamic session: distance, series and other tests, not static nor depth
+            content = page.inner_text("#fiche")
+            assert "Distance : 50 m" in content and "Autres épreuves" in content and safety in content
+            assert "Statique" not in content and "Profondeur" not in content
             pdf = page.pdf(prefer_css_page_size=True)
             assert len(re.findall(rb"/Type\s*/Page\b", pdf)) == 2, "The sheet still has two pages"
             if os.environ.get("SHOTS"):
@@ -1577,17 +1604,30 @@ def printing():
                 assert page.evaluate("document.querySelectorAll('#fiche').length") == 1, "The measured copy is removed"
                 assert page.evaluate("document.documentElement.scrollWidth") <= width, "No sideways scrolling"
                 pdf = page.pdf(prefer_css_page_size=True)
-                with page.expect_download() as download:
-                    page.click("text=Télécharger en Word" if fr else "text=Download as Word")
-                with zipfile.ZipFile(download.value.path()) as word:
+                made = download(page, "Télécharger en PDF" if fr else "Download as PDF")
+                texts = pdf_pages(made.path())
+                for i in range(steps):
+                    for line in [f"Safety {i + 1}"] + [f"Instruction {i + 1}.{j + 1}." for j in range(lines)]:
+                        assert line in "\n".join(texts[:-1]).split("\n"), (name, line)
+                assert ("Pas d'hyperventilation" if fr else "No hyperventilation") in texts[-1]
+                assert [text.split("\n")[-1] for text in texts] == [f"page {i + 1}/{len(texts)}" for i in range(len(texts))]
+                assert bool(goals) == (("Jamais d'hyperventilation, jamais sans" if fr else "Never hyperventilate, never without") in " ".join(texts).replace("\n", " "))
+                printed = len(re.findall(rb"/Type\s*/Page\b", pdf))
+                assert len(texts) == printed, (name, len(texts), printed)
+                file = download(page, "Télécharger en Word" if fr else "Download as Word")
+                with zipfile.ZipFile(file.path()) as word:
                     document = word.read("word/document.xml").decode()
+                    footer = word.read("word/footer1.xml").decode()
                 ElementTree.fromstring(document)
+                ElementTree.fromstring(footer)
+                assert " PAGE " in footer and " NUMPAGES " in footer
                 assert f'<w:sz w:val="{round(sizes[0] * 2)}"/>' in document, "Same text size in the Word file"
                 if goals:
                     assert (document.index("End-of-course" if not fr else "Objectifs de fin") > document.index("w:pageBreakBefore")) == (goals == ["p2"])
                 if os.environ.get("SHOTS"):
                     Path(os.environ["SHOTS"], f"print-{name}.pdf").write_bytes(pdf)
-                    download.value.save_as(Path(os.environ["SHOTS"], f"print-{name}.docx"))
+                    file.save_as(Path(os.environ["SHOTS"], f"print-{name}.docx"))
+                    made.save_as(Path(os.environ["SHOTS"], f"print-{name}-app.pdf"))
                 context.close()
                 return len(re.findall(rb"/Type\s*/Page\b", pdf)), sizes[0], sizes[1], goals, message
 
@@ -1610,6 +1650,66 @@ def printing():
                 long = sheet(f"too-long-{language}", 9, 9, language)
                 assert long == (3, 9, 15, [], 1), long
             assert sheet("too-long-goals", 9, 9, levels="AP")[3:] == (["p1"], 1)
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def sheet_details():
+    """File names, goal of the day, goals by type of session, footer, and characters that the PDF cannot show."""
+    url = "http://localhost:8786"
+    safety = "Jamais d'hyperventilation, jamais sans surveillance."
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8786"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors)
+            page.goto(url)
+            paste(page, "# Séance statique | 20:00-21:00, statique, niveaux AP IE\n## Cœur à l'eau | 5\n! Sécurité d'abord…\nÉlan « doux » – 10 €")
+            page.fill("#da", "2027-01-05")
+            page.fill("#en", "Encadrant")
+            page.click("text=Imprimer, PDF ou Word")
+            assert page.title() == "2027-01-05-Seance-statique", page.title()
+            assert "objectif du jour" not in page.inner_text("#fiche").lower()
+            for part in ("p1", "p2"):
+                assert "5 janvier 2027, Encadrant" in page.inner_text(f"#fiche .{part} .pied")
+                assert f"page {part[1]}/2" in page.inner_text(f"#fiche .{part} .pied")
+            made = download(page, "Télécharger en PDF")
+            assert made.suggested_filename == "2027-01-05-Seance-statique.pdf"
+            assert download(page, "Télécharger en Word").suggested_filename == "2027-01-05-Seance-statique.docx"
+            texts = pdf_pages(made.path())
+            assert len(texts) == 2
+            for text in ("Statique : 2:00", "Cœur à l'eau", "Sécurité d'abord…", "Élan « doux » – 10 €"):
+                assert text in texts[0], (text, texts[0])
+            assert "Statique 1:00, puis 25 m" in texts[0] and "Objectifs de fin de formation" in texts[0] and safety in texts[0]
+            assert "Distance" not in texts[0] and "Série" not in texts[0] and "OBJECTIF DU JOUR" not in texts[0]
+            assert all("5 janvier 2027, Encadrant" in text for text in texts)
+            # Another goal is shown, and hidden again when it is emptied
+            page.fill("#xo", "Hypercapnie")
+            assert "Objectif du jour : Hypercapnie".lower() in page.inner_text("#fiche").lower()
+            assert "OBJECTIF DU JOUR : HYPERCAPNIE" in pdf_pages(download(page, "Télécharger en PDF").path())[1]
+            page.fill("#xo", "")
+            assert "objectif du jour" not in page.inner_text("#fiche").lower()
+            # Nothing is dropped silently
+            page.fill("#xo", "Dauphin 🐬")
+            page.click("button:text-is('Télécharger en PDF')")
+            assert "certains caractères : 🐬." in page.inner_text("[role=status] .alerte")
+            assert "🐬" in page.inner_text("#fiche")
+            # The title of the page comes back, and an empty title gives the type of session
+            page.click("text=‹ Retour")
+            assert page.title() == "Bord de bassin"
+            page.fill("#ti", "🐬")
+            page.click("text=Imprimer, PDF ou Word")
+            assert page.title() == "2027-01-05-Seance-statique", page.title()
+            page.click("text=‹ Retour")
+            page.fill("#ti", "Œufs & apnée / été")
+            page.click("text=Imprimer, PDF ou Word")
+            assert page.title() == "2027-01-05-OEufs-apnee-ete", page.title()
             assert not errors, errors
             browser.close()
         finally:
@@ -2439,7 +2539,7 @@ Calm
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, running_timer, dark_display, voice, cycles, earlier_versions, export_import]
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, running_timer, dark_display, voice, cycles, earlier_versions, export_import]
 
 
 def main():
