@@ -17,7 +17,9 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - What is shared with everyone belongs to no account: it stays when the person who added it loses their role or is deactivated. What a former or deactivated administrator had shared was no longer visible: it stays private in their account. (#100)
 - Changes to an exercise or template added to the shared ones are sent with “Save”, and a network is needed. (#100)
 
-## Unreleased (1.7.1)
+## 1.7.1
+
+**Before updating: back up the `data` folder.** The database gets one more table at startup. Nothing already saved changes. Reload the page on each phone.
 
 ### Added
 
