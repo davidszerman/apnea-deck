@@ -47,6 +47,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - The swimmer has the same size on the three tabs.
 - The folded list of done sessions on the home page is now called “Séances réalisées”, “Completed sessions” in English.
 
+### Fixed
+
+- A change made just before going back to the home page could be replaced by its older version, when a slow answer from the server arrived after the change was sent. (#91)
+
 ### Documentation
 
 - The README explains how to copy the database without losing the latest changes.
@@ -90,7 +94,6 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Fixed
 
-- A change made just before going back to the home page could be replaced by its older version, when a slow answer from the server arrived after the change was sent. (#91)
 - A public session with a level disappeared from the home page when the app was opened again. (#55)
 - The “Light” display stays light on an Android phone in dark mode: the browser no longer darkens the page by itself.
 
