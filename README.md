@@ -48,7 +48,7 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
 - **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
 - **Export and import**: all your data in one file. An import never overwrites anything.
-- **Three layouts**: three tabs at the bottom (sessions, library, settings), one page, or a beginner mode that hides cycles and the library. Chosen on each phone, without an account if need be. Nothing is deleted when the layout changes.
+- **Two layouts**: three tabs at the bottom (sessions, library, settings), or a beginner mode that hides cycles and the library. Chosen on each phone, without an account if need be. Nothing is deleted when the layout changes.
 - **Back button**: the one of the phone goes back to the previous page. During a session, it never leaves the timer.
 - **Dark display**: high contrast, for poorly lit pools. By default it follows the phone, light or dark. “Light” or “Dark” can be chosen on each phone.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.

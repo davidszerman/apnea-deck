@@ -2704,7 +2704,7 @@ Calm
             readable("template")
             step_back(page)
             step_back(page)
-            open_setting(page, "Mode d'emploi")
+            go_home(page).click("button:text-is('Aide')")
             readable("help")
             step_back(page)
             choose(page, "#langue", "en")
@@ -4511,7 +4511,7 @@ def provided_exercises():
             david.wait_for_selector("#verif >> text=Another one")
             assert offered(david, "type-6") is None
             david.click("text=Confirmer ces consignes de sécurité")
-            david.wait_for_selector("h2:text-is('Bibliothèque')")
+            david.wait_for_selector("h1:text-is('Bibliothèque')")
             assert "modifié" in david.locator("button", has_text="Planche").first.inner_text()
             # Without the network, nothing is lost
             david.click("text=Planche")
@@ -4565,7 +4565,7 @@ def provided_exercises():
             open_library(visitor)
             assert visitor.locator("#changes").count() == 0
             david.click("text=Garder ma version")
-            david.wait_for_selector("h2:text-is('Bibliothèque')")
+            david.wait_for_selector("h1:text-is('Bibliothèque')")
             assert david.locator("#changes").count() == 0 and offered(david, "type-6")["fr"]["nom"] == "Planche"
             updated()
             david.click("text=Reprendre le texte fourni")
@@ -4576,7 +4576,7 @@ def provided_exercises():
             david.click("text=Examen AIDA 2 : 45 m")
             david.click("text=Revenir au texte fourni")
             button(david, "Sûr ?").click()
-            david.wait_for_selector("h2:text-is('Bibliothèque')")
+            david.wait_for_selector("h1:text-is('Bibliothèque')")
             assert offered(david, "type-33") is offered(david, "type-34") is None
 
             # Delete and restore. The introduction stays, and its changed version starts the empty sessions
@@ -4597,7 +4597,7 @@ def provided_exercises():
             david.click("text=Modifier pour tous")
             david.fill("#li-fr", "Bienvenue")
             button(david, "Enregistrer").click()
-            david.wait_for_selector("h2:text-is('Bibliothèque')")
+            david.wait_for_selector("h1:text-is('Bibliothèque')")
             # An old phone may still have its own copy, never changed: it does not take the place of the new one
             bob.goto("about:blank")
             bob.goto(url)
@@ -4673,7 +4673,7 @@ def navigation():
             errors = []
             page = browser.new_context(viewport={"width": 320, "height": 700}, locale="fr-FR", timezone_id="Europe/Paris").new_page()
             page.on("pageerror", lambda e: errors.append(str(e)))
-            title = lambda: page.locator(".page > h2").first.inner_text()
+            title = lambda: page.locator(".page:not(#accueil) > .bande h1, .page > h2").first.inner_text()
             db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
             wide = lambda: page.evaluate("document.documentElement.scrollWidth") > 320
             tabs = lambda: page.locator("#onglets button").all_inner_texts()
@@ -4686,7 +4686,8 @@ def navigation():
             ready(page, url)
             assert tabs() == ["Séances", "Bibliothèque", "Réglages"] and not wide()
             assert page.locator("text=Créer ma première séance").count() and not page.locator("text=Créer un compte").count()
-            assert page.locator(".bande svg").is_visible(), "The swimmer"
+            swimmer = lambda: page.locator(".bande svg").bounding_box()["width"] > 30 and page.locator(".bande button").inner_text() == "Aide"
+            assert swimmer(), "The swimmer and the help"
             warning = "Cet outil chronomètre, il ne surveille personne. Il ne remplace ni la sécurité à l'eau ni votre jugement."
             assert warning in page.inner_text("#accueil")
             paste_page(page)
@@ -4705,7 +4706,11 @@ def navigation():
             assert page.evaluate("history.state") is None and page.locator("#accueil").count()
             for number, name in ((1, "Bibliothèque"), (2, "Réglages")):
                 tab(page, number)
-                assert title() == name and page.locator("#onglets [aria-current]").inner_text() == name and not wide()
+                assert title() == name and page.locator("#onglets [aria-current]").inner_text() == name and not wide() and swimmer()
+                page.click(".bande button")
+                assert title() == "Mode d'emploi" and page.locator("#onglets [aria-current]").inner_text() == name
+                back()
+                assert title() == name, "The help comes back to the tab"
                 back()
                 assert page.locator("#accueil").count()
             open_settings(page)
@@ -4753,34 +4758,29 @@ def navigation():
             assert page.input_value("#rem") == "Calm", "The debrief stays"
             page.click("text=Enregistrer le bilan")
 
-            # One page, then beginner mode: nothing is lost, and the choice is kept without a network
+            # Beginner mode: nothing is lost, and the choice is kept without a network
+            page.click("text=Nouveau cycle")
             page.context.set_offline(True)
             page.click("#onglets button >> nth=2")
-            page.select_option("#menu", "page")
-            back()
-            assert not tabs() and page.locator(".tuiles button").count() == 3 and not wide()
-            page.click(".tuiles button:has-text('Cycles')")
-            page.click("text=Nouveau cycle")
-            back()
-            assert title() == "Cycles" and page.locator("text=Nouveau cycle").count() == 2
-            back()
-            page.click(".tuiles button:has-text('Réglages')")
             page.select_option("#menu", "debutant")
+            assert not tabs() and swimmer() and title() == "Réglages"
+            page.click("text=‹ Retour")
             page.reload()
             page.wait_for_selector("#accueil")
             shown = page.inner_text("#accueil")
-            assert not tabs() and not page.locator(".tuiles").count() and "Nouveau cycle" not in shown and warning in shown and not wide()
+            assert not tabs() and "Nouveau cycle" not in shown and warning in shown and swimmer() and not wide()
             assert page.locator("#bilans").count() and len(db()["cycles"]) == 1, "Hidden, not deleted"
             page.click("text=Nouvelle séance")
             assert not page.locator("text=Coller un texte").count()
             back()
-            page.click("text=Mode d'emploi")
+            page.click(".bande button")
             back()
             page.click("text=Tout afficher")
             assert len(tabs()) == 3 and "Nouveau cycle" in page.inner_text("#accueil")
-            page.evaluate("localStorage.setItem('bassin-menu', '<b>')")
-            page.reload()
-            page.wait_for_selector("#onglets")
+            for other in ("<b>", "page"):  # "page" was a third layout, in the preview only
+                page.evaluate("m => localStorage.setItem('bassin-menu', m)", other)
+                page.reload()
+                page.wait_for_selector("#onglets")
             page.context.set_offline(False)
             assert not errors, errors
         finally:
