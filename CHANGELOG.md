@@ -4,8 +4,14 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- “Beeps before the end of the timer” in each session: 3 seconds as before, or one more beep at 5 or 10 seconds, then 3, 2, 1. Templates, copies, public sessions and exports keep it. (#51)
+- In a step without a timer, the time left is as large as a timer, above the instructions, in seconds during the last minute. After the planned time, it shows the time exceeded, on yellow. It never beeps. (#51)
+
 ### Changed
 
+- During a session, the timer is blue for a breath-hold and green for a recovery, with the word in larger type. A yellow frame marks the last 10 seconds, instead of a yellow background that hid the difference. The colour stays neutral when the timer counts down to the next start, because someone may still be swimming. No safety message changes. (#51)
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.
 
 ## 1.6.4

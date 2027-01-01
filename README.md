@@ -18,6 +18,8 @@ It runs without a server, so it does not show accounts, public sessions or earli
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
 - **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. A setup time is added. For planning only, never a start signal.
 - **Beeps and getting ready**: in dynamic, a reminder says that the beep is only for the first diver of each set. Each exercise can leave some time to get ready before the first start.
+- **Readable in the water**: blue for a breath-hold, green for a recovery, a yellow frame for the last 10 seconds. The colour stays neutral when the timer counts down to the next start. Without a timer, the time left in the step is shown in large type.
+- **Earlier beep**: three short beeps end each countdown. Each session can add one 5 or 10 seconds before the end.
 - **Voice announcements**: off by default, set for each session. A voice of the phone announces the starts, the time left and the last set, on top of the beeps. It does not replace supervision.
 - **Timer that survives**: it keeps running while the programme is open, and comes back paused, at the same place, if the page reloads.
 - **Training cycles**: group sessions towards a goal, and see how many are done and which one is next.

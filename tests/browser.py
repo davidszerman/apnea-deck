@@ -488,11 +488,11 @@ def shared():
             assert order.count() == 1 and advice.count() == 0
             page.click("#go")
             wait(4.3)
-            assert shows() == ("Apnée, 25 m · 1 sur 4\nProchain départ dans", "0:06", "Ensuite : départ 2, 50 m", "Pause"), shows()
+            assert shows() == ("Apnée, 25 m\n1 sur 4\nProchain départ dans", "0:06", "Ensuite : départ 2, 50 m", "Pause"), shows()
             wait(7)
-            assert shows()[:2] == ("Apnée, 50 m · 2 sur 4\nProchain départ dans", "0:19"), shows()
+            assert shows()[:2] == ("Apnée, 50 m\n2 sur 4\nProchain départ dans", "0:19"), shows()
             wait(20)
-            assert shows()[:2] == ("Apnée, 50 m · 3 sur 4\nProchain départ dans", "0:29"), "Each interval has its own duration"
+            assert shows()[:2] == ("Apnée, 50 m\n3 sur 4\nProchain départ dans", "0:29"), "Each interval has its own duration"
             page.click("#go")
             wait(60)
             assert shows()[1] == "0:29", "Paused"
@@ -500,7 +500,7 @@ def shared():
             if os.environ.get("SHOTS"):
                 page.screenshot(path=os.environ["SHOTS"] + "/fixed.png")
             wait(34)
-            assert shows() == ("Apnée, 75 m · 4 sur 4", "0:05", "Dernière phase", "Arrêter"), shows()
+            assert shows() == ("Apnée, 75 m\n4 sur 4", "0:05", "Dernière phase", "Arrêter"), shows()
             page.click("#go")
             assert shows()[0] == "Séries terminées"
             following()
@@ -510,17 +510,17 @@ def shared():
             page.click("#go")
             assert "1 sur 3" in shows()[0], "A double tap does not skip a breath-hold"
             wait(600.3)
-            assert shows() == ("Apnée, 25 m · 1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
+            assert shows() == ("Apnée, 25 m\n1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
             page.click("#saut")
             wait(60)
             assert shows()[1] == "10:00" and shows()[3] == "Démarrer", "Paused"
             page.click("#go")
             page.click("#go")
             wait(3.3)
-            assert shows() == ("Apnée, 25 m · 2 sur 3", "0:03", "1 inspiration, puis départ", "Départ"), shows()
+            assert shows() == ("Apnée, 25 m\n2 sur 3", "0:03", "1 inspiration, puis départ", "Départ"), shows()
             page.click("#go")
             wait(3.3)
-            assert shows() == ("Apnée, 25 m · 3 sur 3", "0:03", "Dernière phase", "Arrêter"), shows()
+            assert shows() == ("Apnée, 25 m\n3 sur 3", "0:03", "Dernière phase", "Arrêter"), shows()
             page.click("text=Incident")
             page.click("text=Fermer")
             wait(30)
@@ -530,15 +530,15 @@ def shared():
             assert order.count() == 0 and advice.count() == 1
             page.click("#go")
             wait(2.3)
-            assert shows() == ("Apnée · 1 sur 3", "0:08", "Ensuite : récupération, 6 inspirations", "Pause"), shows()
+            assert shows() == ("Apnée\n1 sur 3", "0:08", "Ensuite : récupération, 6 inspirations", "Pause"), shows()
             wait(608)
-            assert shows() == ("Récupération · 1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
+            assert shows() == ("Récupération\n1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
             assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             if os.environ.get("SHOTS"):
                 page.screenshot(path=os.environ["SHOTS"] + "/breaths.png")
             page.click("#go")
             wait(12.3)
-            assert shows()[:3] == ("Récupération · 2 sur 3", "0:02", "5 inspirations, puis départ"), shows()
+            assert shows()[:3] == ("Récupération\n2 sur 3", "0:02", "5 inspirations, puis départ"), shows()
             page.click("#go")
             wait(11)
             assert shows()[0] == "Séries terminées"
@@ -2150,7 +2150,7 @@ Calm
             page.clock.run_for(12_000)
             readable("recovery")
             colours.append(page.evaluate("getComputedStyle(document.getElementById('chrono')).backgroundColor"))
-            assert len(set(colours)) == 3, colours
+            assert colours[0] == colours[1] != colours[2], colours
             page.click("text=Objectifs")
             readable("goals")
             page.click("text=Incident")
@@ -2159,6 +2159,11 @@ Calm
             for state in "012":
                 page.evaluate("s => document.getElementById('ecart').dataset.r = s", state)
                 readable("lateness " + state)
+            page.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')), e = d.cours.et[0]; e.ch = null; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            page.reload()
+            readable("time left")
+            page.clock.run_for(700_000)
+            readable("time exceeded")
             page.click(".bas button:first-child")
             readable("programme")
             page.click("text=Retour à la séance")
@@ -2604,6 +2609,7 @@ Calm
 ## Static | 10
 > 3 x 1:00 1:10 1:20 récup 0:30 binômes signal 0:15""")
             a.click("text=Annonces vocales")
+            a.select_option("#bips", "10")
             a.click("text=Rendre publique")
             a.click("text=Visible par tous, sûr ?")
             a.click("text=Enregistrer comme modèle")
@@ -2970,7 +2976,7 @@ def get_ready():
             assert said() == ["fr: Premier nageur, série 1"]
 
             # Every other timer starts by itself after the delay
-            expected = [("apnée, 25 m", sign, "Apnée, 25 m"), ("apnée, 25 m", gap(10), "Apnée, 25 m"), ("apnée, 1:00", "", "Apnée · 1 sur 2"), ("apnée, 0:20", "", "Apnée · 1 sur 2"),
+            expected = [("apnée, 25 m", sign, "Apnée, 25 m"), ("apnée, 25 m", gap(10), "Apnée, 25 m"), ("apnée, 1:00", "", "Apnée\n1 sur 2"), ("apnée, 0:20", "", "Apnée\n1 sur 2"),
                         ("apnée A, 1:00", "", "Apnée A"), ("Chrono libre", "", "Chrono libre"), ("apnée, 40 m", sign, "Apnée, 40 m")]
             for i, (after, sentence, first) in enumerate(expected, 1):
                 step()
@@ -3158,7 +3164,181 @@ def demo():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
+def live_screen():
+    """Colours of the phases, earlier beep, and time left without a timer."""
+    url = "http://localhost:8797"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8797"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True, viewport={"width": 320, "height": 700})
+            page.goto(url)
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            skip = lambda s: page.clock.run_for(round(s * 1000))
+            look = lambda: page.evaluate("() => { const c = document.getElementById('chrono'), s = getComputedStyle(c); return [s.backgroundColor, s.borderTopColor === 'rgb(255, 212, 0)'] }")
+            fits = lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#chrono *, #duree, #duree *')].every(e => e.getBoundingClientRect().right <= innerWidth)")
+            BLUE, GREEN, NEUTRAL = "rgb(11, 79, 179)", "rgb(11, 90, 43)", "rgb(223, 244, 249)"
+
+            def beeps(seconds):
+                """The seconds, rounded, at which the phone beeps."""
+                heard, before = [], page.evaluate("beeps")
+                for i in range(seconds * 2):
+                    skip(.5)
+                    now = page.evaluate("beeps")
+                    heard += [i // 2] * (now - before)
+                    before = now
+                return heard
+
+            def step():
+                page.locator(".bas .fort").click()
+                if page.locator(".bas .fort", has_text="sûr").count():
+                    page.locator(".bas .fort").click()
+
+            paste(page, """# Screen | 12:00-15:00, statique
+## Sets | 10
+> 2 x 0:30 récup 0:20
+## Regular | 10
+> 2 départ 0:20 récup 0:15
+## Fixed | 10
+> 2 x 25 m départ 0:20
+## Breaths | 10
+> 2 x 0:20 inspirations 4
+## Buddies | 10
+> 1 x 0:20 récup 0:20 binômes
+## Short | 10
+> 2 x 0:12 récup 0:12
+## Signal | 10
+> 1 x 0:30 signal 0:10
+## Free | 10
+> libre
+## Ready | 10
+> 1 x 0:20 préparation 0:20
+## Pause | 10
+> pause 0:20
+## Game | 15
+In pairs""")
+            # The setting: 3 by default, nothing stored
+            assert "bips" not in db()["seances"][-1] and page.input_value("#bips") == "3"
+            page.select_option("#bips", "5")
+            assert db()["seances"][-1]["bips"] == 5
+            page.select_option("#bips", "3")
+            assert "bips" not in db()["seances"][-1]
+            page.select_option("#bips", "10")
+            page.click("text=Enregistrer comme modèle")
+            assert db()["modeles"][-1]["bips"] == 10 and page.input_value("#bips") == "10"
+            page.select_option("#bips", "5")
+            assert db()["modeles"][-1]["bips"] == 5 and db()["seances"][-1]["bips"] == 10, "The copy does not touch the original"
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.locator(".ligne >> text=Modifier").last.click()
+            launch(page)
+            assert db()["cours"]["bips"] == 10
+
+            # Sets: blue then green, the frame in the last 10 seconds, the colour kept when paused
+            assert look() == [BLUE, False] and page.inner_text("#phase") == "Apnée\n1 sur 2" and fits()
+            page.click("#go")
+            assert beeps(19) == [] and look() == [BLUE, False]
+            skip(1.2)
+            assert look() == [BLUE, True] and page.evaluate("beeps") == 1
+            page.click("#go")
+            assert look() == [BLUE, False], "Paused"
+            page.click("#go")
+            assert len(beeps(10)) == 4, "3, 2, 1, then the end"
+            assert look() == [GREEN, False] and page.inner_text("#phase") == "Récupération\n1 sur 2" and fits()
+            skip(11)
+            assert look() == [GREEN, True] and fits()
+            # A reload keeps the setting
+            page.reload()
+            assert look() == [GREEN, False] and db()["cours"]["bips"] == 10
+
+            # Regular starts: never green before the real recovery
+            step()
+            page.click("#go")
+            skip(1)
+            assert look() == [NEUTRAL, False]
+            skip(20)
+            assert look() == [NEUTRAL, False] and "Dernière série" in page.inner_text("#phase")
+            skip(20)
+            assert look() == [GREEN, False]
+            step()
+            page.click("#go")
+            skip(1)
+            assert look() == [NEUTRAL, False] and "Récupération" not in page.inner_text("#chrono")
+            skip(20)
+            assert look() == [BLUE, False], "The last distance is timed on its own"
+            step()
+            page.click("#go")
+            skip(1)
+            assert look()[0] == BLUE
+            skip(20)
+            assert look() == [GREEN, False]
+            step()
+            page.click("#go")
+            skip(21)
+            assert look()[0] == GREEN and "Changement de rôle" in page.inner_text("#phase") and fits()
+
+            # Too short for the early beep: only 3, 2, 1 and the change of phase
+            step()
+            page.click("#go")
+            assert len(beeps(13)) == 4
+            # The early beep replaces the signal of the same second: 10, 20, then 3, 2, 1 and the end
+            step()
+            page.click("#go")
+            assert len(beeps(25)) == 2
+            step()
+            page.click("#go")
+            skip(5)
+            assert look() == [NEUTRAL, False]
+            step()
+            page.click("#go")
+            assert look() == [NEUTRAL, False] and len(beeps(15)) == 1
+            step()
+            assert look() == [GREEN, False]
+
+            # Without a timer: large time left above the instructions, and never a beep
+            step()
+            left = lambda: " ".join(page.inner_text("#duree").split())
+            count = page.evaluate("beeps")
+            assert left() == "Il reste 15 min" and not page.locator("#chrono").count() and fits()
+            assert "Reste" not in page.inner_text("#plage")
+            assert page.evaluate("document.getElementById('duree').getBoundingClientRect().bottom <= document.querySelector('.corps ul').getBoundingClientRect().top")
+            assert page.evaluate("parseFloat(getComputedStyle(document.querySelector('#duree b')).fontSize)") >= 80
+            skip(13 * 60 + 30)
+            assert left() == "Il reste 2 min", left()
+            skip(60)
+            assert re.fullmatch(r"Il reste (29|30|31) s", left()), left()
+            assert page.get_attribute("#duree", "data-fin") is None
+            skip(40)
+            assert re.fullmatch(r"Dépassé de (8|9|10|11) s", left()), left()
+            assert page.get_attribute("#duree", "data-fin") == ""
+            skip(120)
+            assert left() == "Dépassé de 2 min" and fits() and page.evaluate("beeps") == count
+            page.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.lang = 'en'; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            page.reload()
+            assert left() == "Over by 2 min"
+
+            # An unknown value counts as none: the beeps are those of before
+            page.evaluate("""() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.cours = null; d.lang = 'fr'; d.seances[0].bips = 7; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            page.reload()
+            page.locator(".ligne >> text=Modifier").last.click()
+            assert page.input_value("#bips") == "3"
+            launch(page)
+            assert "bips" not in db()["cours"]
+            page.click("#go")
+            assert beeps(26) == []
+            assert len(beeps(5)) == 4
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, live_screen, demo]
 
 
 def main():
