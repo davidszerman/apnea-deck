@@ -939,7 +939,7 @@ def accounts():
             assert visitor.locator("text=par bob").count() == 1, "Only the other session is left"
             home(bob)
             edit_row(bob.locator(".ligne", has_text="Bob's session"))
-            bob.wait_for_selector("text=Masquée par l'administrateur")
+            bob.wait_for_selector("text=Masquée : les autres ne la voient plus.")
             home(bob)
             david.click(".ligne >> text=Bob's session")
             david.click("text=Afficher de nouveau")
@@ -979,38 +979,41 @@ def accounts():
             david.fill("#ti", "David's template")
             david.click("text=Mettre dans les communs")
             david.click("text=Visible par tous, sûr ?")
-            david.wait_for_selector("text=Ce modèle est dans « Communs »")
-            sent(david)
+            david.wait_for_selector("text=déplacé dans « Communs »")
             home(david)
             open_library(david)
             david.click("text=Canards")
             david.click("text=Copier dans les miens")
+            # What is typed must be saved first, and it does not disappear
             david.fill("#nm", "David's exercise")
+            david.select_option("#po", "statique")
             david.click("text=Mettre dans les communs")
             david.click("text=Visible par tous, sûr ?")
-            david.wait_for_selector("text=déplacé dans « Communs »")
-            if os.environ.get("SHOTS"):
-                david.screenshot(path=f"{os.environ['SHOTS']}/common.png")
-            david.select_option("#po", "statique")
+            david.wait_for_selector("text=Enregistrez d'abord vos changements.")
             david.click("button:text-is('Enregistrer')")
-            # Listed with the shared ones, and still theirs to change; the other way round too
             section = lambda: david.evaluate("""() => { let t = ""; for (const x of document.querySelectorAll("#app h2, #app button")) { if (x.tagName === "H2") t = x.textContent; else if (x.textContent.includes("David's exercise")) return t } }""")
-            david.wait_for_selector("text=ajouté par vous")
-            assert section() == "Communs"
+            assert section() == "Les miens"
+            for again in (False, True):
+                david.click("text=David's exercise")
+                david.click("text=Mettre dans les communs")
+                david.click("text=Visible par tous, sûr ?")
+                david.wait_for_selector("text=déplacé dans « Communs »")
+                assert section() == "Communs"
+                assert david.locator("button:has-text(\"David's exercise\") >> text=ajouté aux communs").count() == 1
+                if again:
+                    break
+                david.click("text=David's exercise")
+                david.click("text=Retirer des communs")
+                david.click("button:text-is('Sûr ?')")
+                david.wait_for_selector("text=Remis dans « Les miens »")
+                assert section() == "Les miens"
+                # Not deleted by what the server tells the phone afterwards
+                sent(david)
+                home(david)
+                open_library(david)
+                assert section() == "Les miens"
             if os.environ.get("SHOTS"):
                 david.screenshot(path=f"{os.environ['SHOTS']}/common-list.png", full_page=True)
-            david.click("text=David's exercise")
-            david.click("text=Retirer des communs")
-            david.wait_for_selector("text=Remis dans « Les miens »")
-            step_back(david)
-            assert section() == "Les miens"
-            david.click("text=David's exercise")
-            david.click("text=Mettre dans les communs")
-            david.click("text=Visible par tous, sûr ?")
-            david.wait_for_selector("text=déplacé dans « Communs »")
-            step_back(david)
-            assert section() == "Communs"
-            sent(david)
             context, visitor = phone()
             home(visitor)
             context.set_offline(True)
@@ -2274,7 +2277,20 @@ def safety_page():
             assert not admin.is_visible("#sc-en-notes")
             admin.select_option("#autre-langue", "en")
             admin.fill("#sc-en-notes", "English note")
+            # Nothing is saved before the old and the new safety texts have been compared
+            kept = lambda: admin.evaluate("async () => (await (await fetch('/api/templates')).json()).sheet")
             admin.click("button:text-is('Enregistrer')")
+            compared = admin.locator("#verif").inner_text()
+            assert all(t in compared for t in ("Avant", "Pas d'hyperventilation", "Après", "Nouveau texte", "Remonter dès que besoin", "English note")), compared
+            assert "sortie" not in compared, "An emptied field gets the provided text back"
+            shot(admin, "safety-confirm")
+            assert kept() == {}
+            admin.fill("#sc-fr-pendant", "Remonter dès que besoin, sans attendre")
+            admin.click("text=Confirmer ces consignes de sécurité")
+            assert "sans attendre" in admin.locator("#verif").inner_text() and kept() == {}, "Changed since: compared again"
+            admin.fill("#sc-fr-pendant", "Remonter dès que besoin")
+            admin.click("button:text-is('Enregistrer')")
+            admin.click("text=Confirmer ces consignes de sécurité")
             admin.locator("text=Textes enregistrés.").wait_for()
             assert admin.input_value("#sc-fr-sortie").startswith("Appui, ")
             shot(admin, "safety-admin")
@@ -2332,7 +2348,7 @@ def safety_page():
             step_back(admin)
             open_admin(admin, "Page sécurité")
             admin.click("text=Revenir aux textes fournis")
-            admin.click("text=Sûr ?")
+            admin.click("text=Confirmer ces consignes de sécurité")
             admin.locator("text=Textes enregistrés.").wait_for()
             assert admin.input_value("#sc-fr-avant") == "Pas d'hyperventilation" and admin.input_value("#sc-en-notes") == ""
             # An export keeps the texts, and unexpected values are dropped
@@ -4749,8 +4765,7 @@ def provided_exercises():
             button(david, "Enregistrer").click()
             david.click("text=Visible par tous, sûr ?")
             david.wait_for_selector("text=Copié dans les communs.")
-            assert [("commun" in e, e["nom"]) for e in db(david)["biblio"]] == [(False, "Nouveau"), (True, "Partagé")]
-            sent(david)
+            assert [e["nom"] for e in db(david)["biblio"]] == ["Nouveau"], "What is shared belongs to no account"
             ready(visitor, url, ("/api/templates",))
             open_library(visitor)
             assert visitor.locator("text=Partagé").count() == 1
@@ -4912,6 +4927,204 @@ def provided_sessions():
             button(david, "Sûr ?").click()
             david.wait_for_selector("button:has-text('Relaxation et statique')")
             assert offered(david) == []
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def content_manager():
+    """A content manager changes what is shared with everyone, and sees nothing of the accounts."""
+    url = "http://localhost:8801"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8801", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(language="fr-FR", **options):
+                page = browser.new_context(**{"viewport": {"width": 320, "height": 700}, "locale": language, "service_workers": "block", **options}).new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 320, f"No sideways scrolling: {name}"
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"manager-{name}.png"), full_page=True)
+
+            post = lambda page, action, body: page.evaluate("""async ([a, b]) => { const r = await fetch("/api/account/" + a, {method: "POST", body: JSON.stringify(b),
+                headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}}); return [r.status, await r.json()] }""", [action, body])
+            offered = lambda page: page.evaluate("async () => (await (await fetch('/api/templates')).json()).items")
+            button = lambda page, name: page.locator(f"button:text-is(\"{name}\")")
+
+            def library(page, templates=False):
+                ready(page, url, ("/api/templates",))
+                (open_templates if templates else open_library)(page)
+
+            def confirm(page, name, text="Sûr ?"):
+                button(page, name).click()
+                button(page, text).click()
+
+            david, bob = phone(), phone()
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            signed_in(david, "david")
+            bob.goto(url)
+            post(bob, "register", {"name": "bob", "password": "bob's password"})
+            step = {"id": "e1", "nom": "Ensemble", "cat": "Statique", "min": 10, "lignes": ["Calme", "! Un encadrant par binôme"], "ch": None, "net": 1, "pour": "statique"}
+            template = {"id": "m1", "titre": "Soirée", "note": "", "debut": "20:00", "fin": "21:00", "net": 1, "disc": "statique", "ex": [step]}
+            for kind, item in (("biblio", step), ("modeles", template)):
+                assert post(david, "shared", {"action": "add", "kind": kind, "id": item["id"], "item": item})[0] == 200
+
+            # An ordinary account changes nothing. Named by the administrator, after a warning, without a password
+            library(bob)
+            bob.click("text=Ensemble")
+            assert button(bob, "Copier dans les miens").count() == 1 and button(bob, "Modifier pour tous").count() == 0
+            ready(david, url)
+            open_admin(david, "Gérer les comptes")
+            david.locator("button:text-is('Nommer gestionnaire')").click()
+            david.wait_for_selector("text=Il pourra changer les contenus communs et les consignes de sécurité, sûr ?")
+            shot(david, "name")
+            button(david, "Sûr ?").click()
+            david.wait_for_selector("button:text-is('Retirer le rôle de gestionnaire')")
+            david.select_option("#etat-compte", "gere")
+            assert david.locator("h3", has_text="bob").count() == 1 and david.locator("h3", has_text="david").count() == 0
+            shot(david, "accounts")
+
+            # Their settings: the content, not the accounts
+            ready(bob, url)
+            open_settings(bob)
+            shot(bob, "settings")
+            assert bob.locator("text=Administration").count() == 1 and bob.locator("text=Gérer les comptes").count() == 0
+            assert bob.locator("button:has-text('Objectifs par niveau')").count() == 1 and bob.locator("button:has-text('Page sécurité')").count() == 1
+
+            # A shared exercise added by someone else: the safety instructions are compared
+            library(bob)
+            bob.click("text=Ensemble")
+            shot(bob, "exercise")
+            button(bob, "Modifier pour tous").click()
+            bob.locator("textarea").last.fill("Deux encadrants par binôme")
+            button(bob, "Enregistrer").click()
+            bob.wait_for_selector("text=Vous changez des consignes de sécurité. Comparez avant d'enregistrer.")
+            shot(bob, "compare")
+            assert "Un encadrant" in json.dumps(offered(bob))
+            button(bob, "Confirmer ces consignes de sécurité").click()
+            bob.wait_for_selector("button:has-text('Ensemble') >> text=ajouté aux communs")
+            assert next(i for i in offered(david) if i["kind"] == "biblio")["item"] == {**step, "lignes": ["Calme", "! Deux encadrants par binôme"]}
+
+            # Two people at once: the second one is told, and nothing is overwritten
+            library(david)
+            david.click("text=Ensemble")
+            button(david, "Modifier pour tous").click()
+            david.fill("#nm", "Version de David")
+            library(bob)
+            bob.click("text=Ensemble")
+            button(bob, "Modifier pour tous").click()
+            bob.fill("#nm", "Version de Bob")
+            button(bob, "Enregistrer").click()
+            bob.wait_for_selector("button:has-text('Version de Bob')")
+            button(david, "Enregistrer").click()
+            david.wait_for_selector("text=Quelqu'un d'autre vient de modifier ce contenu. Rouvrez-le avant de le changer.")
+            assert david.input_value("#nm") == "Version de David", "What was typed is still there"
+            shot(david, "conflict")
+            assert "Version de David" not in json.dumps(offered(david))
+
+            # Back to an earlier version, through the form
+            bob.click("text=Version de Bob")
+            button(bob, "Versions précédentes").click()
+            bob.locator("button:has-text('Ensemble')").last.click()
+            button(bob, "Reprendre cette version").click()
+            button(bob, "Enregistrer").click()
+            button(bob, "Confirmer ces consignes de sécurité").click()
+            bob.wait_for_selector("button:has-text('Ensemble') >> text=ajouté aux communs")
+            assert next(i for i in offered(david) if i["kind"] == "biblio")["item"] == step
+
+            # Hidden, shown, deleted and restored
+            bob.click("text=Ensemble")
+            confirm(bob, "Masquer pour tous")
+            bob.wait_for_selector("button:has-text('Ensemble') >> text=masqué")
+            visitor = phone("en-GB", color_scheme="dark")
+            library(visitor)
+            assert visitor.locator("text=Ensemble").count() == 0
+            bob.click("text=Ensemble")
+            button(bob, "Afficher de nouveau").click()
+            bob.click("button:has-text('Ensemble')")
+            confirm(bob, "Supprimer pour tous", "Disparaît pour tous, sûr ?")
+            bob.wait_for_selector("text=Exercices supprimés (1)")
+            library(david)
+            david.click("text=Exercices supprimés (1)")
+            button(david, "Rétablir pour tous").click()
+            david.wait_for_selector("button:has-text('Ensemble') >> text=ajouté aux communs")
+
+            # A template: what is typed is not sent before saving, and its safety instructions are compared
+            library(bob, True)
+            bob.click("text=Soirée")
+            shot(bob, "template")
+            button(bob, "Modifier pour tous").click()
+            bob.fill("#ti", "Soirée calme")
+            shot(bob, "template-form")
+            assert "Soirée calme" not in json.dumps(offered(bob))
+            bob.click(".ouvre")
+            bob.locator("textarea").last.fill("")
+            button(bob, "Enregistrer").click()
+            bob.wait_for_selector("#ti")
+            button(bob, "Enregistrer").click()
+            bob.wait_for_selector("text=Vous changez des consignes de sécurité. Comparez avant d'enregistrer.")
+            assert "Un encadrant par binôme" in bob.inner_text("#verif")
+            button(bob, "Confirmer ces consignes de sécurité").click()
+            bob.wait_for_selector("button:has-text('Soirée calme') >> text=ajouté aux communs")
+            assert not any("brouillon" in json.dumps(s) for s in json.loads(bob.evaluate("localStorage.getItem('bassin-2')"))["seances"])
+
+            # Without a network, nothing changes and the person is told
+            bob.click("text=Soirée calme")
+            bob.context.set_offline(True)
+            confirm(bob, "Supprimer pour tous", "Disparaît pour tous, sûr ?")
+            bob.wait_for_selector("text=Impossible pour le moment.")
+            bob.context.set_offline(False)
+            assert len(offered(david)) == 2
+
+            # A phone that kept an exercise shared by an earlier version, moved on the server since: once only, without it in "Mine"
+            old = {**step, "id": "old", "nom": "Ancien partage", "commun": True}
+            account = bob.evaluate("JSON.parse(localStorage.getItem('bassin-2')).compte.id")
+            put = lambda page, item: page.evaluate("""async ([i, a]) => (await fetch("/api/biblio/" + i.id, {method: "PUT", body: JSON.stringify(i),
+                headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": String(a), "Content-Type": "application/json"}})).status""", [item, account])
+            assert put(bob, old) == 200
+            library(bob)
+            bob.wait_for_selector("text=Ancien partage")
+            assert post(bob, "shared", {"action": "add", "kind": "biblio", "id": "old", "item": old, "move": True})[0] == 200
+            library(bob)
+            bob.wait_for_selector("button:has-text('Ancien partage') >> text=ajouté aux communs")
+            bob.wait_for_function("!JSON.parse(localStorage.getItem('bassin-2')).biblio.some(e => e.id === 'old')")
+            library(bob)
+            assert bob.locator("button:has-text('Ancien partage')").count() == 1
+            shot(bob, "library")
+
+            # English and dark
+            post(visitor, "login", {"name": "bob", "password": "bob's password"})
+            library(visitor)
+            visitor.wait_for_selector("button:has-text('Ensemble') >> text=added to the shared ones")
+            visitor.click("text=Ensemble")
+            button(visitor, "Change for everyone").click()
+            shot(visitor, "english")
+
+            # The role is removed: what was added stays, and the phone no longer offers any change
+            ready(david, url)
+            open_admin(david, "Gérer les comptes")
+            confirm(david, "Retirer le rôle de gestionnaire", "Rôle retiré, sûr ?")
+            david.wait_for_selector("button:text-is('Nommer gestionnaire')")
+            library(bob)
+            bob.click("text=Ancien partage")
+            assert button(bob, "Modifier pour tous").count() == 0 and button(bob, "Copier dans les miens").count() == 1
+            assert post(bob, "sheet", {"fr": {}, "en": {}})[0] == 403
+            open_settings(bob) if bob.locator("#onglets").is_visible() else ready(bob, url)
+            assert bob.locator("text=Administration").count() == 0
+            assert len(offered(david)) == 3
             assert not errors, errors
             browser.close()
         finally:
@@ -5582,7 +5795,7 @@ def late_answer():
             server.wait()
 
 
-TESTS = [sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, get_ready, setup_time, live_screen, demo]
+TESTS = [sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
 
 
 def main():

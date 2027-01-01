@@ -32,7 +32,7 @@ FILES = {
 }
 # Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles
 KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
-# Kinds that an administrator can offer to everyone
+# Kinds that can be shared with everyone
 TEMPLATE_KINDS = ("modeles", "biblio")
 # Goals of a level and their highest value: metres, seconds, or a number of breath-holds.
 # "puis" is the distance swum right after the static breath-hold, and "puisT" its time.
@@ -41,6 +41,7 @@ MAX_LEVELS = 30
 # A provided exercise changed by the administrator
 EXERCISE_BYTES, EXERCISE_LINES, EXERCISE_LINE = 20_000, 100, 1000
 SESSION_TEMPLATE_BYTES = 200_000
+PROVIDED_ID = re.compile(r"(type|modele)-[0-9]{1,3}")
 DISCIPLINES = ("statique", "dynamique", "deux")
 # Every empty session starts with this exercise and its safety instructions, so it cannot be deleted
 INTRODUCTION = "type-1"
@@ -58,6 +59,8 @@ CSP = (
 # Accounts are optional. Without them, everything belongs to SHARED and anyone can read and edit it.
 ACCOUNTS = os.environ.get("APNEA_DECK_ACCOUNTS", "").strip().lower() in ("1", "true", "yes", "on")
 SHARED = 0
+# With accounts, owner of the exercises and templates shared with everyone: they belong to no account
+COMMON = -1
 # Who can create an account: "open" anyone, "approval" anyone but the administrator activates it,
 # "closed" only the administrator
 REGISTRATION = os.environ.get("APNEA_DECK_REGISTRATION", "").strip().lower() or "approval"
@@ -76,7 +79,7 @@ SIGN_IN = {"error": "Sign in", "accounts": True, "registration": REGISTRATION, "
            "oidc": oidc.NAME if oidc.ENABLED else None}
 # A phone keeps the list of public sessions, so its size is limited. The most recent come first.
 PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
-DELETED_ITEMS, DELETED_BYTES = 100, 2_000_000
+DELETED_ITEMS, DELETED_BYTES, GONE_BYTES = 100, 2_000_000, 200_000
 write_lock = threading.Lock()
 hash_lock = threading.Lock()
 attempts_lock = threading.Lock()
@@ -162,9 +165,50 @@ COMMIT;""")
         if "messages" not in [column[1] for column in db.execute("PRAGMA table_info(emails)")]:
             # Whether the person agreed to receive the messages of the administrator
             db.execute("ALTER TABLE emails ADD COLUMN messages INTEGER NOT NULL DEFAULT 0")
+        if "manager" not in [column[1] for column in db.execute("PRAGMA table_info(accounts)")]:
+            # A content manager changes what is shared with everyone, and sees nothing of the accounts
+            # The column tells that the move is done: both are written together, or not at all
+            move_shared(db)
+            db.execute("ALTER TABLE accounts ADD COLUMN manager INTEGER NOT NULL DEFAULT 0")
         db.execute("CREATE INDEX IF NOT EXISTS items_public ON items(updated) WHERE public=1")
         if ACCOUNTS:
             claim_shared(db)
+
+
+def move_shared(db):
+    """Once: what administrators share leaves their account, so that others can change it and it stays when they leave.
+    What a former administrator had shared is no longer visible: it stays private in their account."""
+    rows = db.execute(
+        "SELECT i.n, i.owner, i.kind, i.id, i.content, i.updated, a.admin AND a.active FROM items i JOIN accounts a ON a.n=i.owner "
+        "WHERE i.kind IN (?,?) AND i.public=1 AND i.content IS NOT NULL ORDER BY i.n", TEMPLATE_KINDS
+    ).fetchall()
+    for n, owner, kind, item_id, content, updated, offered in rows:
+        if offered:
+            item = common_item(db, kind, json.loads(content))
+            db.execute(
+                "INSERT INTO items(owner, kind, id, content, updated) VALUES(?,?,?,?,?)", (COMMON, kind, item["id"], compact(item), updated))
+            leave_moved(db, n)
+        else:
+            db.execute("UPDATE items SET public=0 WHERE n=?", (n,))
+
+
+def leave_moved(db, n):
+    """The row stays, without content, so that the phones remove the item. public=1 tells it from a deletion, which can be undone."""
+    db.execute("INSERT INTO revisions(item, content, updated) SELECT n, content, updated FROM items WHERE n=?", (n,))
+    db.execute("UPDATE items SET content=NULL, public=1 WHERE n=?", (n,))
+
+
+def compact(item):
+    return json.dumps(item, ensure_ascii=False, separators=(",", ":"))
+
+
+def common_item(db, kind, item):
+    """A shared copy of an item: without the name of the instructor or its private fields, and with an id that nothing else uses."""
+    item = {k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")}
+    taken = db.execute("SELECT 1 FROM items WHERE owner=? AND kind=? AND id=?", (COMMON, kind, item["id"])).fetchone()
+    if taken or PROVIDED_ID.fullmatch(item["id"]):
+        item["id"] = secrets.token_hex(6)
+    return item
 
 
 def claim_shared(db):
@@ -641,6 +685,14 @@ def manage(account, action, body):
             raise Refused(403, "Request refused")
         if action == "create":
             return {"code": reset_code(db, add_account(db, name))}
+        if action in ("appoint", "dismiss"):
+            # The role does not open the accounts, so naming a content manager asks for no password
+            named = action == "appoint"
+            changed = db.execute(
+                "UPDATE accounts SET manager=? WHERE name=? AND admin=0 AND manager=? AND (active=1 OR NOT ?)", (named, name, not named, named))
+            if not changed.rowcount:
+                raise Refused(404, "No such account")
+            return {"ok": True}
         if action in ("demote", "deactivate", "reactivate"):
             kind = "n!=? AND admin>=?"
             values = (name, administrator, action == "demote")
@@ -664,7 +716,7 @@ def manage(account, action, body):
             ).fetchone():
                 # Their first link stops working below, and nobody could give them another one
                 raise Refused(409, "This person has not chosen a password yet")
-            db.execute("UPDATE accounts SET admin=1, reset=NULL, reset_until=NULL WHERE n=?", (account[0],))
+            db.execute("UPDATE accounts SET admin=1, manager=0, reset=NULL, reset_until=NULL WHERE n=?", (account[0],))
             db.execute("UPDATE emails SET reset=NULL, reset_until=NULL WHERE account=?", (account[0],))
             return {"ok": True}
         if action == "deactivate":
@@ -710,16 +762,76 @@ def hide(body):
 
 
 def hide_template(body):
-    """Hide a template provided by the page from everyone, or show it again."""
+    """Hide a provided or shared template or exercise from everyone, or show it again."""
     template, hidden = text(body, "id"), body.get("hidden")
-    if not isinstance(hidden, bool) or not re.fullmatch(r"(type|modele)-[0-9]{1,3}", template):
+    if not isinstance(hidden, bool):
         raise ValueError
     with write_lock, database() as db:
+        if not PROVIDED_ID.fullmatch(template) and not db.execute(
+            "SELECT 1 FROM items WHERE owner=? AND id=? AND content IS NOT NULL", (COMMON, template)
+        ).fetchone():
+            raise ValueError
         if hidden:
             db.execute("INSERT OR IGNORE INTO hidden_templates VALUES(?)", (template,))
         else:
             db.execute("DELETE FROM hidden_templates WHERE id=?", (template,))
     return {"ok": True}
+
+
+def version_of(content):
+    return hashlib.sha256(content.encode()).hexdigest()[:16]
+
+
+def change_shared(account, body):
+    """Add, change, delete, restore or take back a shared exercise or template. Whoever manages the content can do it, whoever added it."""
+    action, kind, item_id, item = body.get("action"), body.get("kind"), text(body, "id", 40), body.get("item")
+    if kind not in TEMPLATE_KINDS or not re.fullmatch(r"[a-z0-9-]+", item_id):
+        raise ValueError
+    if action in ("add", "change") and (not isinstance(item, dict) or item.get("id") != item_id):
+        raise ValueError
+    with write_lock, database() as db:
+        # The role may have been removed since the request began
+        if not db.execute("SELECT 1 FROM accounts WHERE n=? AND active=1 AND (admin=1 OR manager=1)", (account["id"],)).fetchone():
+            raise Refused(403, "Request refused")
+        row = db.execute("SELECT n, content FROM items WHERE owner=? AND kind=? AND id=?", (COMMON, kind, item_id)).fetchone()
+        if action == "add":
+            mine = body.get("move") is True and db.execute(
+                "SELECT n FROM items WHERE owner=? AND kind=? AND id=? AND content IS NOT NULL", (account["id"], kind, item_id)).fetchone()
+            item = common_item(db, kind, item)
+            store(db, COMMON, kind, item["id"], compact(item))
+            if mine:
+                leave_moved(db, mine[0])
+        elif action == "restore":
+            last = row and row[1] is None and db.execute(
+                "SELECT r.content FROM revisions r JOIN items i ON i.n=r.item WHERE i.n=? AND i.public=0 AND r.content IS NOT NULL ORDER BY r.n DESC LIMIT 1",
+                (row[0],)).fetchone()
+            if not last:
+                raise Refused(404, "Nothing to restore")
+            store(db, COMMON, kind, item_id, last[0])
+        elif action in ("change", "delete", "take"):
+            # Someone else may have changed it since this phone read it
+            if not row or row[1] is None or version_of(row[1]) != body.get("v"):
+                raise Refused(409, "Changed by someone else")
+            if action == "change":
+                item = {k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")}
+                store(db, COMMON, kind, item_id, compact(item))
+            elif action == "delete":
+                store(db, COMMON, kind, item_id, None)
+            else:
+                mine = db.execute("SELECT content FROM items WHERE owner=? AND kind=? AND id=?", (account["id"], kind, item_id)).fetchone()
+                new_id = secrets.token_hex(6) if mine and mine[0] is not None else item_id
+                store(db, account["id"], kind, new_id, compact({**json.loads(row[1]), "id": new_id}))
+                leave_moved(db, row[0])
+                item_id = new_id
+            if action != "change":
+                db.execute("DELETE FROM hidden_templates WHERE id=?", (body["id"],))
+        else:
+            raise ValueError
+        # Everyone receives the whole list, so what would not fit in it is refused
+        count, size = db.execute("SELECT count(*), total(length(CAST(content AS BLOB))) FROM items WHERE owner=? AND content IS NOT NULL", (COMMON,)).fetchone()
+        if action in ("add", "change", "restore") and (count > PUBLIC_ITEMS or size > PUBLIC_BYTES):
+            raise Refused(507, "Too much shared content")
+    return {"ok": True, "id": item["id"] if action == "add" else item_id}
 
 
 def read_exercise(value):
@@ -945,15 +1057,15 @@ def shown_to_others(content):
     return {k: v for k, v in json.loads(content).items() if k not in PRIVATE_FIELDS}
 
 
-def read_public(reader, admin):
+def read_public(reader, manages):
     """Sessions that other accounts have made public, with the name of their creator.
-    Only an administrator receives the hidden ones, to be able to show them again."""
+    Only who manages the content receives the hidden ones, to be able to show them again."""
     result, size = [], 0
     with database() as db:
         for content, name, hidden in db.execute(
             "SELECT i.content, a.name, i.hidden FROM items i JOIN accounts a ON a.n=i.owner "
             "WHERE i.kind='seances' AND i.public=1 AND a.active=1 AND i.owner!=? AND i.hidden<=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
-            (reader, admin, PUBLIC_ITEMS),
+            (reader, manages, PUBLIC_ITEMS),
         ):
             size += len(content.encode())
             if size > PUBLIC_BYTES:
@@ -973,35 +1085,36 @@ def read_shared(name, item_id):
     return {"by": name, "session": shown_to_others(row[0])} if row else None
 
 
-def read_templates(reader, admin=False):
-    """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid, changed or deleted.
-    Only an administrator receives the content of the deleted ones, and what the changes were made from.
-    With them, the goals of the levels, the text under them and the texts of the safety page that the administrator has changed."""
-    items, size = [], 0
+def read_templates(manages=False):
+    """What is shared with everyone: added exercises and templates, and the provided ones that were hidden, changed or deleted.
+    Only who manages the content receives the hidden and deleted ones, and what the changes were made from.
+    With them, the goals of the levels, the text under them and the texts of the safety page that were changed."""
+    items, gone, size = [], [], 0
     with database() as db:
         for kind, content in db.execute(
-            "SELECT i.kind, i.content FROM items i JOIN accounts a ON a.n=i.owner "
-            "WHERE i.kind IN (?,?) AND i.public=1 AND a.admin=1 AND a.active=1 AND i.owner!=? ORDER BY i.updated DESC, i.n DESC LIMIT ?",
-            (*TEMPLATE_KINDS, reader, PUBLIC_ITEMS),
+            "SELECT kind, content FROM items WHERE owner=? AND content IS NOT NULL AND (? OR id NOT IN (SELECT id FROM hidden_templates)) "
+            "ORDER BY updated DESC, n DESC LIMIT ?", (COMMON, manages, PUBLIC_ITEMS)
         ):
             size += len(content.encode())
             if size > PUBLIC_BYTES:
                 break
-            # "enc" is the name of the instructor
-            items.append({"kind": kind, "item": {k: v for k, v in json.loads(content).items() if k != "enc"}})
+            # "v" tells whether someone else has changed it since
+            items.append({"kind": kind, "item": json.loads(content), **({"v": version_of(content)} if manages else {})})
+        if manages:
+            gone = [{"kind": kind, "item": item} for kind, item, _ in deleted_items(db, COMMON, GONE_BYTES)]
         hidden = [row[0] for row in db.execute("SELECT id FROM hidden_templates ORDER BY id")]
         provided = {}
         for kind, (table, *_) in PROVIDED.items():
             provided[kind] = []
             for item, content, deleted in db.execute(f"SELECT id, content, deleted FROM {table} ORDER BY id"):
-                change = json.loads(content) if content and (admin or not deleted) else {}
-                if not admin:
+                change = json.loads(content) if content and (manages or not deleted) else {}
+                if not manages:
                     change.pop("base", None)
                 provided[kind].append({"id": item, **change, **({"deleted": True} if deleted else {})})
         levels = [{"code": code, **json.loads(content)} for code, content in db.execute("SELECT * FROM levels ORDER BY code")]
         sheet = {language: json.loads(content) for language, content in db.execute("SELECT * FROM sheet_texts ORDER BY language")}
         goals_text = dict(db.execute("SELECT * FROM goals_texts ORDER BY language").fetchall())
-    return {"items": items, "hidden": hidden, "exercises": provided["exercise"], "sessions": provided["session"],
+    return {"items": items, **({"gone": gone} if manages else {}), "hidden": hidden, "exercises": provided["exercise"], "sessions": provided["session"],
             "levels": levels, "sheet": sheet, "goalsText": goals_text}
 
 
@@ -1016,26 +1129,30 @@ def read_versions(owner, kind, item_id):
     return [{"saved": saved, "item": json.loads(content)} for saved, content in rows]
 
 
+def deleted_items(db, owner, most):
+    """The items deleted last, as they were just before. What was moved to or from the shared content is not deleted."""
+    size = 0
+    for kind, deleted, content in db.execute(
+        "SELECT i.kind, i.updated, (SELECT r.content FROM revisions r WHERE r.item=i.n AND r.content IS NOT NULL ORDER BY r.n DESC LIMIT 1) AS last "
+        "FROM items i WHERE i.owner=? AND i.content IS NULL AND i.public=0 AND last IS NOT NULL "
+        "ORDER BY (SELECT max(r.n) FROM revisions r WHERE r.item=i.n) DESC LIMIT ?",
+        (owner, DELETED_ITEMS),
+    ):
+        size += len(content.encode())
+        if size > most:
+            break
+        yield kind, json.loads(content), deleted
+
+
 def read_deleted(owner):
-    """The items deleted last, as they were just before, with the time of their deletion."""
-    result, size = [], 0
+    """The items deleted last, with the time of their deletion."""
     with database() as db:
-        for kind, deleted, content in db.execute(
-            "SELECT i.kind, i.updated, (SELECT r.content FROM revisions r WHERE r.item=i.n AND r.content IS NOT NULL ORDER BY r.n DESC LIMIT 1) AS last "
-            "FROM items i WHERE i.owner=? AND i.content IS NULL AND last IS NOT NULL "
-            "ORDER BY (SELECT max(r.n) FROM revisions r WHERE r.item=i.n) DESC LIMIT ?",
-            (owner, DELETED_ITEMS),
-        ):
-            size += len(content.encode())
-            if size > DELETED_BYTES:
-                break
-            result.append({"kind": kind, "saved": deleted, "item": json.loads(content)})
-    return result
+        return [{"kind": kind, "saved": deleted, "item": item} for kind, item, deleted in deleted_items(db, owner, DELETED_BYTES)]
 
 
 def check_quota(db, owner, content, new):
     items, size = db.execute("SELECT count(*), total(length(content)) FROM items WHERE owner=?", (owner,)).fetchone()
-    limited = owner != SHARED and not db.execute("SELECT admin FROM accounts WHERE n=?", (owner,)).fetchone()[0]
+    limited = owner not in (SHARED, COMMON) and not db.execute("SELECT admin FROM accounts WHERE n=?", (owner,)).fetchone()[0]
     if new and items >= (ACCOUNT_ITEMS if limited else MAX_ITEMS):
         raise OverflowError
     if limited:
@@ -1047,33 +1164,39 @@ def check_quota(db, owner, content, new):
 
 
 def write(owner, kind, item_id, content, public=False):
-    """Store an item. A content of None deletes it. The previous version is kept.
-    With public=None, an item that was public stays so, and a new one is not."""
-    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    """Store an item. A content of None deletes it. The previous version is kept."""
     with write_lock, database() as db:
-        previous = db.execute(
-            "SELECT n, content, updated, public FROM items WHERE owner=? AND kind=? AND id=?", (owner, kind, item_id)
-        ).fetchone()
-        if public is None:
-            public = bool(previous and previous[3])
-        if previous:
-            if previous[1] == content:
-                return
-            if content is not None:
-                check_quota(db, owner, content, False)
-            db.execute("INSERT INTO revisions(item, content, updated) VALUES(?,?,?)", previous[:3])
-            db.execute(
-                "DELETE FROM revisions WHERE item=? AND n NOT IN "
-                "(SELECT n FROM revisions WHERE item=? ORDER BY n DESC LIMIT ?)",
-                (previous[0], previous[0], REVISIONS),
-            )
-            db.execute("UPDATE items SET content=?, updated=?, public=? WHERE n=?", (content, now, public, previous[0]))
-        elif content is not None:
-            check_quota(db, owner, content, True)
-            db.execute(
-                "INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,?,?)",
-                (owner, kind, item_id, content, now, public),
-            )
+        store(db, owner, kind, item_id, content, public)
+
+
+def store(db, owner, kind, item_id, content, public=False):
+    now = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    previous = db.execute(
+        "SELECT n, content, updated FROM items WHERE owner=? AND kind=? AND id=?", (owner, kind, item_id)
+    ).fetchone()
+    if previous:
+        if previous[1] == content:
+            return
+        if content is not None:
+            check_quota(db, owner, content, False)
+        db.execute("INSERT INTO revisions(item, content, updated) VALUES(?,?,?)", previous)
+        db.execute(
+            "DELETE FROM revisions WHERE item=? AND n NOT IN "
+            "(SELECT n FROM revisions WHERE item=? ORDER BY n DESC LIMIT ?)",
+            (previous[0], previous[0], REVISIONS),
+        )
+        db.execute("UPDATE items SET content=?, updated=?, public=? WHERE n=?", (content, now, public, previous[0]))
+    elif content is not None:
+        check_quota(db, owner, content, True)
+        db.execute(
+            "INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,?,?)",
+            (owner, kind, item_id, content, now, public),
+        )
+
+
+def manages(account):
+    """Whether this account manages the content shared with everyone."""
+    return bool(account and (account["admin"] or account["manager"]))
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -1131,11 +1254,11 @@ class Handler(BaseHTTPRequestHandler):
         """The signed-in account, or None."""
         with database() as db:
             row = db.execute(
-                "SELECT a.n, a.name, a.admin FROM logins l JOIN accounts a ON a.n=l.account "
+                "SELECT a.n, a.name, a.admin, a.manager FROM logins l JOIN accounts a ON a.n=l.account "
                 "WHERE l.token=? AND l.until>? AND a.active=1",
                 (fingerprint(self.token()), int(time.time())),
             ).fetchone()
-        return row and {"id": row[0], "name": row[1], "admin": bool(row[2])}
+        return row and {"id": row[0], "name": row[1], "admin": bool(row[2]), "manager": bool(row[3])}
 
     def send_all(self):
         if not ACCOUNTS:
@@ -1174,16 +1297,22 @@ class Handler(BaseHTTPRequestHandler):
                 items = read_versions(owner, history[1], history[2]) if history[1] else read_deleted(owner)
                 # The phone checks that the answer is about the account whose data it holds
                 return self.reply(200, {"items": items, "account": owner if ACCOUNTS else None})
+            history = re.fullmatch(r"/api/shared/([a-z]+)/([a-z0-9-]{1,40})", path)
+            if history and history[1] in TEMPLATE_KINDS and ACCOUNTS:
+                account = self.account()
+                if not manages(account):
+                    return self.reply(403, {"error": "Request refused"})
+                return self.reply(200, {"items": read_versions(COMMON, history[1], history[2]), "account": account["id"]})
             if path == "/api/public" and ACCOUNTS:
                 account = self.account()
-                return self.reply(200, read_public(account["id"], account["admin"]) if account else read_public(SHARED, False))
+                return self.reply(200, read_public(account["id"], manages(account)) if account else read_public(SHARED, False))
             link = re.fullmatch(r"/api/public/([a-z0-9._-]{3,30})/([a-z0-9-]{1,40})", path)
             if link and ACCOUNTS:
                 session = read_shared(link[1], link[2])
                 return self.reply(200, session) if session else self.reply(404, {"error": "Not found"})
             if path == "/api/templates" and ACCOUNTS:
                 account = self.account()
-                return self.reply(200, read_templates(account["id"] if account else SHARED, bool(account and account["admin"])))
+                return self.reply(200, read_templates(manages(account)))
             if path == "/oidc/callback" and oidc.ENABLED and self.command == "GET":
                 query = urllib.parse.urlsplit(self.path).query
                 message, token = oidc_return(query, self.token(oidc.COOKIE), self.account())
@@ -1195,14 +1324,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.reply(403, {"error": "Request refused"})
                 with database() as db:
                     rows = db.execute(
-                        "SELECT a.name, a.admin, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL, a.disabled, "
+                        "SELECT a.name, a.admin, a.manager, a.active, coalesce(e.address, e.pending), e.address IS NOT NULL, a.disabled, "
                         "a.first, a.last, a.created, a.active AND e.address IS NOT NULL AND e.messages "
                         "FROM accounts a LEFT JOIN emails e ON e.account=a.n ORDER BY a.disabled, a.active, a.name"
                     ).fetchall()
                 return self.reply(200, [
-                    {"name": n, "admin": bool(a), "active": bool(v), "email": e, "confirmed": bool(c), "disabled": bool(d),
+                    {"name": n, "admin": bool(a), "manager": bool(g), "active": bool(v), "email": e, "confirmed": bool(c), "disabled": bool(d),
                      "first": first, "last": last, "created": created, "messages": bool(messages)}
-                    for n, a, v, e, c, d, first, last, created, messages in rows
+                    for n, a, g, v, e, c, d, first, last, created, messages in rows
                 ])
             if path == "/api/names" and ACCOUNTS:
                 account = self.account()
@@ -1307,25 +1436,29 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, write_to(body))
             if action == "testmail" and account["admin"]:
                 return self.reply(200, send_test(account, body))
-            if action == "hide" and account["admin"]:
+            if action == "hide" and manages(account):
                 return self.reply(200, hide(body))
-            if action == "template" and account["admin"]:
+            if action == "template" and manages(account):
                 return self.reply(200, hide_template(body))
-            if action == "exercise" and account["admin"]:
+            if action == "exercise" and manages(account):
                 return self.reply(200, change_provided("exercise", body))
-            if action == "sessiontemplate" and account["admin"]:
+            if action == "sessiontemplate" and manages(account):
                 return self.reply(200, change_provided("session", body))
-            if action == "level" and account["admin"]:
+            if action == "shared" and manages(account):
+                return self.reply(200, change_shared(account, body))
+            if action == "level" and manages(account):
                 return self.reply(200, change_level(body))
-            if action == "sheet" and account["admin"]:
+            if action == "sheet" and manages(account):
                 return self.reply(200, change_sheet(body))
-            if action == "goalstext" and account["admin"]:
+            if action == "goalstext" and manages(account):
                 return self.reply(200, change_goals_text(body))
-            if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote") and account["admin"]:
+            if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote", "appoint", "dismiss") and account["admin"]:
                 return self.reply(200, manage(account, action, body))
             self.reply(403, {"error": "Request refused"})
         except Refused as error:
             self.reply(error.status, {"error": str(error)})
+        except OverflowError:
+            self.reply(507, {"error": "Too many items stored"})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})
         except Exception as error:
@@ -1362,14 +1495,8 @@ class Handler(BaseHTTPRequestHandler):
                 if not isinstance(item, dict) or item.get("id") != target[2]:
                     raise ValueError
                 content = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
-                # Sessions can be public, and an administrator can offer templates to everyone. Never debriefs.
-                if ACCOUNTS and target[1] == "seances":
-                    public = item.get("public") is True
-                elif ACCOUNTS and target[1] in TEMPLATE_KINDS:
-                    public = item.get("commun") is True
-                    if public and not account["admin"]:
-                        # Offered before they stopped being an administrator: back with their rights
-                        public = None
+                # Only sessions are made public this way. What is shared with everyone has its own request: see change_shared
+                public = bool(ACCOUNTS) and target[1] == "seances" and item.get("public") is True
             write(owner, target[1], target[2], content, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):

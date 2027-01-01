@@ -4,6 +4,19 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+**Before updating: back up the `data` folder.** The database gets one more column at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Reload the page on each phone.
+
+### Added
+
+- Content managers: an administrator can let someone take care of the shared exercises and session templates, the goals by level, the texts of the safety page and the public sessions, without any access to the accounts. (#100)
+- The exercises and templates added to the shared ones can be changed, hidden, deleted and restored by every administrator and content manager, with their earlier versions. If two people change the same one, the second one is told and nothing is overwritten. (#100)
+- Safety instructions that change in the default safety page, or in an exercise or template added to the shared ones, are compared and confirmed before saving, like those of the provided exercises. (#100)
+
+### Changed
+
+- What is shared with everyone belongs to no account: it stays when the person who added it loses their role or is deactivated. What a former or deactivated administrator had shared was no longer visible: it stays private in their account. (#100)
+- Changes to an exercise or template added to the shared ones are sent with “Save”, and a network is needed. (#100)
+
 ## 1.7.1
 
 **Before updating: back up the `data` folder.** The database gets one more table at startup. Nothing already saved changes. Reload the page on each phone.
