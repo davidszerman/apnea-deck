@@ -114,9 +114,21 @@ TEXTS = {
     },
 }
 
+# Added to each message of the administrator
+REASON = {
+    "fr": "Vous recevez ce message car vous avez accepté les messages de l'administrateur d'Apnea Deck. "
+          "Pour ne plus en recevoir : « Mon compte », puis « Adresse e-mail ».",
+    "en": "You receive this message because you agreed to messages from the administrator of Apnea Deck. "
+          "To stop: “My account”, then “E-mail address”.",
+}
+BROADCASTS_PER_DAY = 10
+# After this many failures in a row, the server is down: the others are not tried
+GIVE_UP = 3
 waiting = queue.Queue(maxsize=200)
 sent, sent_lock = {}, threading.Lock()
 failed = False
+# The last message of the administrator: only numbers are kept, until the next one or a restart
+progress = {"total": 0, "sent": 0, "failed": 0}
 
 
 def check_settings(accounts):
@@ -158,31 +170,70 @@ def deliver(kind, lang, address, name="", ending=""):
     """Send one message now. Raises an error if the server does not take it."""
     global failed
     subject, body = TEXTS[kind][lang]
+    try:
+        transmit(address, subject, body.format(name, URL + "/" + ending), automatic=True)
+    except Exception:
+        failed = True
+        raise
+    failed = False
+
+
+def transmit(address, subject, body, automatic=False):
     message = EmailMessage(policy=SMTP)
     message["From"] = formataddr(("Apnea Deck", SENDER))
     message["To"] = address
     message["Subject"] = subject
     message["Date"] = format_datetime(datetime.now(timezone.utc))
     message["Message-ID"] = make_msgid(domain=SENDER.split("@")[1])
-    message["Auto-Submitted"] = "auto-generated"
-    message.set_content(body.format(name, URL + "/" + ending) + "\n")
+    if automatic:
+        message["Auto-Submitted"] = "auto-generated"
+    message.set_content(body + "\n")
     options = {"timeout": TIMEOUT, "local_hostname": urllib.parse.urlsplit(URL).hostname}
     context = ssl.create_default_context()
-    try:
-        if SECURITY == "tls":
-            server = smtplib.SMTP_SSL(HOST, int(PORT), context=context, **options)
-        else:
-            server = smtplib.SMTP(HOST, int(PORT), **options)
-        with server:
-            if SECURITY == "starttls":
-                server.starttls(context=context)
-            if USER:
-                server.login(USER, PASSWORD)
-            server.send_message(message, SENDER, [address])
-    except Exception:
-        failed = True
-        raise
-    failed = False
+    if SECURITY == "tls":
+        server = smtplib.SMTP_SSL(HOST, int(PORT), context=context, **options)
+    else:
+        server = smtplib.SMTP(HOST, int(PORT), **options)
+    with server:
+        if SECURITY == "starttls":
+            server.starttls(context=context)
+        if USER:
+            server.login(USER, PASSWORD)
+        server.send_message(message, SENDER, [address])
+
+
+def broadcast(subject, body, recipients):
+    """Send a message of the administrator to each (address, language), one by one. Returns why it is refused, or None.
+    It has its own thread: the account e-mails never wait behind a long list."""
+    global progress
+    now = time.monotonic()
+    with sent_lock:
+        if progress["sent"] + progress["failed"] < progress["total"]:
+            return 409, "The previous message is still being sent"
+        recent = [t for t in sent.get("broadcasts", []) if t > now - DAY]
+        if len(recent) >= BROADCASTS_PER_DAY:
+            return 429, "Too many messages today"
+        sent["broadcasts"] = [*recent, now]
+        progress = {"total": len(recipients), "sent": 0, "failed": 0}
+    threading.Thread(target=send_each, args=(subject, body, recipients, progress), daemon=True).start()
+    return None
+
+
+def send_each(subject, body, recipients, counts):
+    in_a_row = 0
+    for address, lang in recipients:
+        if in_a_row < GIVE_UP:
+            try:
+                transmit(address, subject, body + "\n\n-- \n" + REASON[lang])
+                counts["sent"] += 1
+                in_a_row = 0
+                continue
+            except Exception as error:
+                # The details could contain the address
+                print("Message not sent:", type(error).__name__, file=sys.stderr, flush=True)
+                # One refused address says nothing about the others
+                in_a_row = 0 if isinstance(error, smtplib.SMTPRecipientsRefused) else in_a_row + 1
+        counts["failed"] += 1
 
 
 def send(*message):

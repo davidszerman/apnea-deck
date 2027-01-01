@@ -14,14 +14,21 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - The back button of the phone goes back to the previous page instead of leaving the app. During a session it never leaves the timer, and the incident instructions stay. (#70)
 - Three tabs at the bottom of the screen: sessions, library and settings. Each phone can choose one page or a beginner mode instead, under “Layout”, without an account and without a network. Tabs are hidden during a session. (#72)
 - A search field in the exercise library. (#72)
+- People can add their first and last name in “My account”. Only they and the administrators can see them. (#73)
+- “Manage accounts” shows the names and the creation date of each account, with a search and a filter by state. (#73)
+- The administrator can write to one, several or all of the people who agreed to it. The box is not ticked for existing accounts. Each person gets their own e-mail, and no copy is kept. (#73)
+- An administrator can name other administrators, with their password, and remove their rights, but never their own. (#73)
 
 ### Changed
 
+- The public sessions of a deactivated account are hidden until it is reactivated, and what a person offered to everyone is no longer offered while they are not an active administrator. (#73)
+- The text about the e-mail address now mentions the messages of the administrator. (#73)
+- The server command that gives an administrator a new password also reactivates their account. (#73)
 - Shorter home page: the next session is in a frame, done sessions and debriefs are folded, and the settings and the administrator's pages have their own page. The title band is smaller and keeps the swimmer. (#72)
 - Tapping a session opens it. “Edit” is on its page with “Duplicate”, and both leave the list, which no longer shows the cycle nor the total of the exercises: they are on the page of the session. (#72)
 - “Paste a text” is on the “New session” page, and public sessions are in the library. (#72)
 
-The database gets one more table at startup. Nothing already saved changes.
+The database gets one more table and three more columns at startup. Nothing already saved changes.
 
 ### Documentation
 

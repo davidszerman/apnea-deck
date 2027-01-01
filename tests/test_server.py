@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -404,7 +405,7 @@ class AccountsTest(ServerCase):
     def test_only_the_administrator_manages(self):
         david = self.admin()
         bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
-        for action in ("create", "link", "activate", "refuse"):
+        for action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote", "write"):
             self.assertEqual(self.post(action, {"name": "bob"}, bob)[0], 403, action)
             self.assertEqual(self.post(action, {"name": "bob"})[0], 401, action)
         self.assertEqual(self.get(bob, "/api/accounts"), 403)
@@ -413,6 +414,71 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.post("link", {"name": "david"}, david)[0], 404)
         done = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "bob"], env=self.env, capture_output=True)
         self.assertNotEqual(done.returncode, 0, "An ordinary account does not become administrator")
+
+    def test_names_of_the_person(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        self.assertEqual(self.get(bob, "/api/names"), {"first": "", "last": ""})
+        self.assertEqual(self.get("", "/api/names"), 401)
+        self.assertEqual(self.post("names", {"first": " Zoé  Ann ", "last": "Exemple"}, bob)[0], 200)
+        self.assertEqual(self.get(bob, "/api/names"), {"first": "Zoé Ann", "last": "Exemple"})
+        for bad in ({"first": "a" * 41}, {"first": "a\nb"}, {"first": None}, {"first": "\ud800"}):
+            self.assertEqual(self.post("names", {"first": "", "last": "", **bad}, bob)[0], 400, bad)
+        self.assertEqual(self.post("names", {"first": "x", "last": "y"})[0], 401)
+        found = self.get(david, "/api/accounts")[0]
+        self.assertEqual((found["name"], found["first"], found["last"], found["created"][:2]), ("bob", "Zoé Ann", "Exemple", "20"))
+        # Never where other people look, nor in what the phone keeps
+        self.put(bob, {"id": "a", "public": True})
+        for cookie, path in (("", "/api/public"), (david, "/api/public"), (bob, "/api"), ("", "/api/templates")):
+            self.assertNotIn("Exemple", json.dumps(self.get(cookie, path)))
+        self.assertEqual(self.post("names", {"first": "", "last": ""}, bob)[0], 200)
+        self.assertEqual(self.get(david, "/api/accounts")[0]["last"], "")
+
+    def test_several_administrators(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        link = self.post("link", {"name": "bob"}, david)[1]["code"]
+        order = {"name": "bob", "current": PASSWORD}
+        self.assertEqual(self.post("promote", {**order, "current": "wrong"}, david)[0], 403)
+        self.assertEqual(self.post("promote", order, bob)[0], 403)
+        self.post("create", {"name": "new"}, david)
+        self.assertEqual(self.post("promote", {**order, "name": "new"}, david)[0], 409, "Could never sign in")
+        self.assertEqual(self.post("promote", order, david)[0], 200)
+        self.assertEqual(self.post("promote", order, david)[0], 404)
+        self.assertTrue(self.get(bob)["account"]["admin"], "Without signing in again")
+        self.assertEqual(self.post("reset", {"code": link, "password": PASSWORD})[0], 403)
+        self.assertEqual(self.post("link", {"name": "bob"}, david)[0], 404)
+        for action in ("demote", "deactivate"):
+            self.assertEqual(self.post(action, {"name": "bob"}, bob)[0], 404, "Not oneself")
+
+        # What they offer to everyone goes and comes back with their rights, even if edited in between
+        def offer(title):
+            headers = {**HEADER, "Cookie": bob, "X-Apnea-Deck-Account": str(self.get(bob)["account"]["id"])}
+            self.assertEqual(self.request("PUT", "/api/modeles/m", {"id": "m", "titre": title, "commun": True}, headers)[0], 200)
+        offered = lambda: [i["item"]["titre"] for i in self.get("", "/api/templates")["items"]]
+        offer("One")
+        self.assertEqual(offered(), ["One"])
+        self.assertEqual(self.post("demote", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(self.get(bob, "/api/accounts"), 403)
+        offer("Two")
+        self.assertEqual(offered(), [])
+        self.post("promote", order, david)
+        self.assertEqual(offered(), ["Two"])
+        self.assertEqual(self.post("deactivate", {"name": "bob"}, david)[0], 200)
+        self.assertEqual((offered(), self.get(bob)), ([], 401))
+        self.assertEqual(self.post("reactivate", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(offered(), ["Two"])
+
+        # Both at the same time: one of them remains
+        bob = self.post("login", {"name": "bob", "password": PASSWORD})[2]
+        with ThreadPoolExecutor(2) as pool:
+            jobs = [pool.submit(self.post, "deactivate", {"name": n}, c) for n, c in (("bob", david), ("david", bob))]
+        self.assertEqual(sorted(job.result()[0] == 200 for job in jobs), [False, True])
+
+        # The command on the server has the last word
+        code = self.admin_code()
+        david = self.post("reset", {"code": code, "password": PASSWORD})[2]
+        self.assertTrue(self.get(david)["account"]["admin"])
 
     def test_registration_needs_approval(self):
         self.restart(APNEA_DECK_ACCOUNTS="1")  # The default
