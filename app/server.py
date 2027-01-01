@@ -34,6 +34,11 @@ TEMPLATE_KINDS = ("modeles", "biblio")
 # "puis" is the distance swum right after the static breath-hold, and "puisT" its time.
 GOALS = {"dist": 1000, "n": 50, "m": 1000, "inter": 3600, "stat": 3600, "puis": 1000, "puisT": 3600, "prof": 300}
 MAX_LEVELS = 30
+# A provided exercise changed by the administrator
+EXERCISE_BYTES, EXERCISE_LINES, EXERCISE_LINE = 20_000, 100, 1000
+DISCIPLINES = ("statique", "dynamique", "deux")
+# Every empty session starts with this exercise and its safety instructions, so it cannot be deleted
+INTRODUCTION = "type-1"
 # Longest text under the goals
 GOALS_TEXT = 200
 MAX_BYTES, MAX_ITEMS, REVISIONS = 200_000, 3000, 20
@@ -113,6 +118,8 @@ CREATE TABLE IF NOT EXISTS emails(
   confirm TEXT, confirm_until INTEGER, reset TEXT, reset_until INTEGER);
 -- Templates provided by the page that the administrator has hidden
 CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);
+-- Provided exercises that the administrator has changed or deleted. Without content, the exercise of the page is used.
+CREATE TABLE IF NOT EXISTS provided_exercises(id TEXT PRIMARY KEY, content TEXT, deleted INTEGER NOT NULL DEFAULT 0);
 -- Goals of the levels that the administrator has changed or added. The others are in the page.
 CREATE TABLE IF NOT EXISTS levels(code TEXT PRIMARY KEY, content TEXT NOT NULL);
 -- Default texts of the safety page that the administrator has changed. The others are in the page.
@@ -616,6 +623,56 @@ def hide_template(body):
     return {"ok": True}
 
 
+def read_exercise(value):
+    """An exercise in both languages, with only the expected fields. The page checks the timer again when it reads it."""
+    if not isinstance(value, dict):
+        raise ValueError
+    clean = {"cat": text(value, "cat"), "min": value.get("min"), "pour": value.get("pour"), "ch": value.get("ch")}
+    if type(clean["min"]) is not int or not 1 <= clean["min"] <= 600 or clean["pour"] not in DISCIPLINES:
+        raise ValueError
+    if clean["ch"] is not None and not isinstance(clean["ch"], dict):
+        raise ValueError
+    if "mep" in value:
+        if type(value["mep"]) is not int or not 0 <= value["mep"] <= 30:
+            raise ValueError
+        clean["mep"] = value["mep"]
+    for language in ("fr", "en"):
+        words = value.get(language)
+        if not isinstance(words, dict) or not text(words, "nom").strip():
+            raise ValueError
+        lines = words.get("lignes")
+        if not isinstance(lines, list) or len(lines) > EXERCISE_LINES \
+                or not all(isinstance(line, str) and len(line) <= EXERCISE_LINE for line in lines):
+            raise ValueError
+        clean[language] = {"nom": words["nom"], "lignes": lines}
+    return clean
+
+
+def change_exercise(body):
+    """Change a provided exercise for everyone, in both languages, or delete it, or undo either.
+    "base" is the provided exercise the change was made from: the page compares it with its own after an update."""
+    item = text(body, "id")
+    if not re.fullmatch(r"type-[1-9][0-9]{0,2}", item) or ("deleted" in body) == ("exercise" in body):
+        raise ValueError
+    content, deleted = None, body.get("deleted")
+    if "deleted" in body:
+        if not isinstance(deleted, bool) or deleted and item == INTRODUCTION:
+            raise ValueError
+    elif body["exercise"] is not None:
+        content = json.dumps({**read_exercise(body["exercise"]), "base": read_exercise(body.get("base"))}, ensure_ascii=False)
+        if len(content.encode()) > EXERCISE_BYTES:
+            raise ValueError
+    with write_lock, database() as db:
+        db.execute("INSERT OR IGNORE INTO provided_exercises(id) VALUES(?)", (item,))
+        if "deleted" in body:
+            # Its changes are kept, to find them again if it is restored
+            db.execute("UPDATE provided_exercises SET deleted=? WHERE id=?", (deleted, item))
+        else:
+            db.execute("UPDATE provided_exercises SET content=? WHERE id=?", (content, item))
+        db.execute("DELETE FROM provided_exercises WHERE content IS NULL AND deleted=0")
+    return {"ok": True}
+
+
 def change_level(body):
     """Store the goals of a level for everyone. Without goals, a provided level gets the values of the page back,
     and an added one disappears."""
@@ -744,8 +801,9 @@ def read_public(reader, admin):
     return result
 
 
-def read_templates(reader):
-    """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid.
+def read_templates(reader, admin=False):
+    """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid, changed or deleted.
+    Only an administrator receives the content of the deleted ones, and what the changes were made from.
     With them, the goals of the levels, the text under them and the texts of the safety page that the administrator has changed."""
     items, size = [], 0
     with database() as db:
@@ -760,10 +818,16 @@ def read_templates(reader):
             # "enc" is the name of the instructor
             items.append({"kind": kind, "item": {k: v for k, v in json.loads(content).items() if k != "enc"}})
         hidden = [row[0] for row in db.execute("SELECT id FROM hidden_templates ORDER BY id")]
+        exercises = []
+        for item, content, deleted in db.execute("SELECT id, content, deleted FROM provided_exercises ORDER BY id"):
+            change = json.loads(content) if content and (admin or not deleted) else {}
+            if not admin:
+                change.pop("base", None)
+            exercises.append({"id": item, **change, **({"deleted": True} if deleted else {})})
         levels = [{"code": code, **json.loads(content)} for code, content in db.execute("SELECT * FROM levels ORDER BY code")]
         sheet = {language: json.loads(content) for language, content in db.execute("SELECT * FROM sheet_texts ORDER BY language")}
         goals_text = dict(db.execute("SELECT * FROM goals_texts ORDER BY language").fetchall())
-    return {"items": items, "hidden": hidden, "levels": levels, "sheet": sheet, "goalsText": goals_text}
+    return {"items": items, "hidden": hidden, "exercises": exercises, "levels": levels, "sheet": sheet, "goalsText": goals_text}
 
 
 def read_versions(owner, kind, item_id):
@@ -937,7 +1001,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, read_public(account["id"], account["admin"]) if account else read_public(SHARED, False))
             if path == "/api/templates" and ACCOUNTS:
                 account = self.account()
-                return self.reply(200, read_templates(account["id"] if account else SHARED))
+                return self.reply(200, read_templates(account["id"] if account else SHARED, bool(account and account["admin"])))
             if path == "/oidc/callback" and oidc.ENABLED and self.command == "GET":
                 query = urllib.parse.urlsplit(self.path).query
                 message, token = oidc_return(query, self.token(oidc.COOKIE), self.account())
@@ -1049,6 +1113,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, hide(body))
             if action == "template" and account["admin"]:
                 return self.reply(200, hide_template(body))
+            if action == "exercise" and account["admin"]:
+                return self.reply(200, change_exercise(body))
             if action == "level" and account["admin"]:
                 return self.reply(200, change_level(body))
             if action == "sheet" and account["admin"]:

@@ -268,6 +268,45 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.post("template", {"id": "type-3", "hidden": False}, david)[0], 200)
         self.assertEqual(read("")["hidden"], [])
 
+    def test_provided_exercises(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        read = lambda cookie="": self.get(cookie, "/api/templates")["exercises"]
+        change = lambda body, cookie=david: self.post("exercise", body, cookie)[0]
+        words = lambda name: {"nom": name, "lignes": ["Easy", "! Watch"]}
+        base = {"cat": "Statique", "min": 5, "pour": "deux", "ch": None, "fr": words("Ancien"), "en": words("Old")}
+        new = {**base, "min": 8, "mep": 0, "ch": {"t": "libre", "sig": 15}, "fr": words("Nouveau"), "en": words("New")}
+        order = {"id": "type-3", "exercise": new, "base": base}
+
+        self.assertEqual(read(), [])
+        for cookie, status in ((bob, 403), (None, 401)):
+            self.assertEqual(change(order, cookie), status)
+            self.assertEqual(change({"id": "type-3", "deleted": True}, cookie), status)
+        for wrong in (
+            {"id": "type-3"}, {**order, "deleted": True}, {**order, "id": "type-0"}, {**order, "id": "modele-1"}, {**order, "base": None},
+            {"id": "type-3", "deleted": "yes"}, {"id": "type-1", "deleted": True},
+            *({**order, "exercise": {**new, **part}} for part in (
+                {"min": 0}, {"min": True}, {"mep": 31}, {"mep": None}, {"pour": "x"}, {"ch": []}, {"cat": ""}, {"en": None}, {"en": words(" ")},
+                {"en": {"nom": "No lines"}}, {"fr": {"nom": "A", "lignes": [1]}}, {"fr": {"nom": "A", "lignes": ["x" * 1001]}},
+                {"fr": {"nom": "A", "lignes": ["x" * 1000] * 50}})),
+        ):
+            self.assertEqual(change(wrong), 400, wrong)
+        self.assertEqual(read(david), [])
+
+        self.assertEqual(change({**order, "exercise": {**new, "other": "ignored"}}), 200)
+        self.assertEqual((read(), read(bob)), ([{"id": "type-3", **new}],) * 2)
+        self.assertEqual(read(david), [{"id": "type-3", **new, "base": base}])
+        # Deleted: its content only remains for the administrator, and comes back with it
+        self.assertEqual(change({"id": "type-3", "deleted": True}), 200)
+        self.assertEqual(read(bob), [{"id": "type-3", "deleted": True}])
+        self.assertEqual(read(david), [{"id": "type-3", **new, "base": base, "deleted": True}])
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        self.assertEqual(change({"id": "type-3", "deleted": False}), 200)
+        self.assertEqual(read(), [{"id": "type-3", **new}])
+        self.assertEqual(change({"id": "type-3", "exercise": None}), 200)
+        self.assertEqual(read(david), [])
+        self.assertEqual(change({"id": "type-1", **{k: order[k] for k in ("exercise", "base")}}), 200, "The introduction can be changed")
+
     def test_sheet_texts(self):
         david = self.admin()
         bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]

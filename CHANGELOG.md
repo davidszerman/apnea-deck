@@ -4,6 +4,15 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- With accounts, the administrator can change the provided exercises for everyone, exam tests included, in a single form for French and English. A changed or removed safety instruction is shown, old and new, and has to be confirmed. For an exam test, the app asks to check its source. (#69)
+- The administrator's changes are kept after an update. If the provided text has changed too, the app shows both and lets them choose. “Return to the provided text” undoes a change. (#69)
+- The administrator can delete a provided exercise for everyone, except “Introduction”, and restore it from “Deleted exercises”. (#69)
+- “Copy to my saved exercises” on each exercise of one's own sessions, and of public ones with an account. The administrator can also copy it to the shared exercises. Sessions are not changed. (#69)
+
+The database gets one more table at startup. Nothing already saved changes.
+
 ### Documentation
 
 - The README shows screenshots of the home page, a session, the poolside timers and the printed sheet, with the fictitious sessions of the demo.
