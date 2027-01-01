@@ -5132,6 +5132,191 @@ def content_manager():
             server.wait()
 
 
+def use_count():
+    """How many times each exercise and template was used: one's own, and the shared ones."""
+    url = "http://localhost:8802"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8802"}
+        browser, errors = p.chromium.launch(args=["--no-proxy-server"]), []
+
+        def start(**settings):
+            server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**env, **settings})
+            wait_until_ready(server, url)
+            return server
+
+        def phone(language="fr-FR"):
+            page = browser.new_context(viewport={"width": 320, "height": 700}, locale=language).new_page()
+            page.set_default_timeout(8000)
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            return page
+
+        def library(page, templates=False):
+            sent(go_home(page))
+            ready(page, url)
+            (open_templates if templates else open_library)(page)
+            page.wait_for_timeout(200)
+
+        def use(page, name):
+            """Of the first row with this name."""
+            return page.locator(".page button", has_text=name).locator(".usage").first.inner_text()
+
+        def pick(page, *names):
+            """Add exercises to the open session."""
+            for name in names:
+                page.click("text=+ Exercice type")
+                page.locator(".liste button", has_text=name).first.click()
+                page.wait_for_selector("#ti")
+
+        data = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+        server = start()
+        try:
+            # Accounts off: everything is common, and the exact numbers are shown
+            a = phone()
+            ready(a, url)
+            open_library(a)
+            assert use(a, "Demi-tours") == "Jamais utilisé"
+            assert "Compté depuis le " in a.inner_text("#app")
+            a.click("text=+ Nouvel exercice type")
+            a.fill("#nm", "Mon exercice")
+            a.click("button:text-is('Enregistrer')")
+            new_session(a)
+            a.click("text=Apnée dynamique")
+            a.click("text=Séance vide")
+            pick(a, "Mon exercice", "Mon exercice", "Demi-tours")
+            a.fill("#ti", "Première")
+            sent(a)
+            # A duplicate, a launch and its debrief, a template made from it: nothing more
+            action(a, "Dupliquer")
+            a.fill("#ti", "Copie")
+            assert "issu" not in json.dumps(data(a)["seances"][-1]) and "issu" in json.dumps(data(a)["seances"][0])
+            action(a, "Enregistrer comme modèle")
+            a.fill("#ti", "Mon modèle")
+            go_home(a)
+            a.locator(".ligne button", has_text="Première").click()
+            a.click("#depart button")
+            assert "issu" not in json.dumps(data(a)["cours"])
+            # An exercise added to a session in progress is a choice: counted once, with the debrief
+            a.click("text=Programme")
+            a.click("text=+ Ajouter un exercice après celui-ci")
+            a.locator(".liste button", has_text="Mon exercice").first.click()
+            a.click("text=Retour à la séance >> nth=-1")
+            a.click("button:text-is('Fin')")
+            a.click("button:text-is('Sûr ?')")
+            a.click("text=Enregistrer le bilan")
+            library(a)
+            month = a.evaluate("new Date().toLocaleDateString('fr-FR', {month: 'long', year: 'numeric'})")
+            assert use(a, "Mon exercice") == f"Utilisé 3 fois. Dernière utilisation : {month}"
+            assert use(a, "Demi-tours").startswith("Utilisé 1 fois. ")
+            assert use(a, "Introduction") == "Jamais utilisé", "The first exercise of an empty session is not a choice"
+            # The words of the count are not searched
+            a.fill("#cherche", "fois")
+            assert a.locator(".liste button:visible").count() == 0
+            a.fill("#cherche", "")
+            # Sorting: one list, and the exam tests stay in their groups
+            names = lambda: a.locator(".liste:visible button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+            usual = names()
+            a.select_option("#tri", "plus")
+            most = names()
+            assert most[0] == "Mon exercice" and most[1].startswith("Demi-tours") and sorted(most) == sorted(usual)
+            assert "Ajouté le" not in use(a, "Mon exercice"), "Added the day the count started"
+            a.click("button:text-is('Statique')")
+            assert not any(n.startswith("Demi-tours") for n in names())
+            a.click("button:text-is('Tous')")
+            a.select_option("#tri", "moins")
+            assert names()[-1].startswith("Demi-tours") and a.locator("details.fed").count() == 5
+            assert a.evaluate("document.documentElement.scrollWidth") <= 320
+            a.select_option("#tri", "")
+            assert names() == usual
+
+            # Templates: a session made from one counts for it, not for its exercises
+            library(a, True)
+            a.click("text=Mon modèle")
+            a.click("button:text-is('Créer une séance')")
+            a.fill("#ti", "Du modèle")
+            library(a, True)
+            assert use(a, "Mon modèle").startswith("Utilisé 1 fois") and use(a, "Relaxation et statique") == "Jamais utilisé"
+            a.click("text=Relaxation et statique")
+            a.click("text=Copier dans les miens")
+            a.fill("#ti", "Ma copie")
+            library(a, True)
+            assert use(a, "Relaxation et statique").startswith("Utilisé 1 fois") and use(a, "Ma copie") == "Jamais utilisé"
+            library(a)
+            assert use(a, "Mon exercice").startswith("Utilisé 3 fois")
+
+            # The export has no link
+            open_setting(a, "Mes données")
+            path = download(a, "Exporter mes données").path()
+            assert "issu" not in Path(path).read_text(encoding="utf-8") and "issu" in json.dumps(data(a))
+
+            # Without a network: the last numbers stay, and the use is sent later
+            a.context.set_offline(True)
+            edit_row(go_home(a).locator(".ligne", has_text="Du modèle"))
+            pick(a, "Mon exercice")
+            open_library(a)
+            assert use(a, "Mon exercice").startswith("Utilisé 3 fois")
+            a.context.set_offline(False)
+            library(a)
+            assert use(a, "Mon exercice").startswith("Utilisé 4 fois")
+        finally:
+            server.terminate()
+            server.wait()
+
+        # Accounts on: what was counted belongs to the administrator
+        settings = {"APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = start(**settings)
+        try:
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env={**env, **settings}, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            david, bob, visitor = phone(), phone(), phone("en-GB")
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            signed_in(david, "david")
+            ready(david, url, ("/api/templates",))
+            open_library(david)
+            assert use(david, "Mon exercice").startswith("Utilisé 4 fois") and use(david, "Demi-tours").startswith("Utilisé 1 fois. Dernière")
+
+            bob.goto(url)
+            bob.evaluate("""async () => { await fetch("/api/account/register", {method: "POST", body: JSON.stringify({name: "bob", password: "bob's password"}),
+                headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}}) }""")
+            ready(bob, url, ("/api/templates",))
+            open_library(bob)
+            assert use(bob, "Demi-tours") == use(bob, "Introduction") == "Utilisé moins de 5 fois", "Neither 1 nor 0"
+            assert bob.locator("text=Mon exercice").count() == 0
+            bob.click("button:text-matches('^Demi-tours') >> nth=0")
+            bob.click("text=Copier dans les miens")
+            bob.fill("#nm", "La copie de Bob")
+            bob.click("button:text-is('Enregistrer')")
+            assert use(bob, "La copie de Bob") == "Jamais utilisé"
+            new_session(bob)
+            bob.click("text=Apnée dynamique")
+            bob.click("text=Séance vide")
+            pick(bob, "Demi-tours", "Demi-tours", "La copie de Bob")
+            library(bob)
+            assert use(bob, "Demi-tours") == "Utilisé moins de 5 fois" and use(bob, "La copie de Bob").startswith("Utilisé 1 fois. ")
+            edit_row(go_home(bob).locator(".ligne").first)
+            pick(bob, "Demi-tours")
+            library(bob)
+            assert use(bob, "Demi-tours") == "Utilisé 5 fois"
+            ready(visitor, url, ("/api/templates",))
+            open_library(visitor)
+            counts = visitor.locator(".usage").all_text_contents()
+            assert counts.count("Used 5 times") == 1 and set(counts) == {"Used 5 times", "Used less than 5 times"}, counts
+            assert visitor.locator("text=Counted since").count() == 1
+            # A visitor's own exercise is not counted, so it has no number
+            visitor.click("text=+ New saved exercise")
+            visitor.fill("#nm", "Mine")
+            visitor.click("button:text-is('Save')")
+            assert visitor.locator(".page button", has_text="Mine").locator(".usage").count() == 0
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=Path(os.environ["SHOTS"], "uses-admin.png"))
+                bob.screenshot(path=Path(os.environ["SHOTS"], "uses-account.png"))
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.terminate()
+            server.wait()
+
+
 def navigation():
     """Back button of the phone, tabs, and the three layouts."""
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
@@ -5795,7 +5980,7 @@ def late_answer():
             server.wait()
 
 
-TESTS = [sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
+TESTS = [use_count, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
 
 
 def main():
