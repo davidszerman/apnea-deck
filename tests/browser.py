@@ -4585,18 +4585,21 @@ def provided_exercises():
             assert david.is_visible("#nm-fr") and not david.is_visible("#nm-en"), "The language of the app first"
             shot(david, "one-language")
             david.select_option("#autre-langue", "en")
+            david.fill("#nm-fr", "")
             david.fill("#nm-en", "")
-            david.select_option("#autre-langue", "")
             button(david, "Enregistrer").click()
-            david.wait_for_selector("text=Remplissez le nom en français et en anglais.")
-            assert david.is_visible("#nm-en"), "The name to fill in is shown"
+            david.wait_for_selector("text=Donnez un nom à l'exercice.")
+            # No language is required: an emptied safety instruction is shown as written in the other one
             david.fill("#nm-fr", "Planche")
-            david.fill("#nm-en", "Kickboard")
-            david.fill("#mi", "12")
             david.fill("#ls-en", "")
             button(david, "Enregistrer").click()
+            assert "Sécurité par le précédent" in david.inner_text("#verif") and "Aucune" not in david.inner_text("#verif")
+            david.fill("#nm-en", "Kickboard")
+            david.fill("#mi", "12")
+            david.fill("#ls-en", "Watch")
+            button(david, "Enregistrer").click()
             check = david.locator("#verif")
-            assert check.locator("h3").all_inner_texts() == ["En anglais"] and "Safety by the previous diver" in check.inner_text() and "Aucune" in check.inner_text()
+            assert check.locator("h3").all_inner_texts() == ["En anglais"] and "Safety by the previous diver" in check.inner_text() and "Watch" in check.inner_text()
             assert "L'autre garde l'ancien" in check.inner_text(), "Changed in one language only"
             shot(david, "safety")
             # Changed again after the comparison: it is shown again, and nothing has been sent
@@ -4751,6 +4754,164 @@ def provided_exercises():
             ready(visitor, url, ("/api/templates",))
             open_library(visitor)
             assert visitor.locator("text=Partagé").count() == 1
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def provided_sessions():
+    """The administrator changes, deletes and restores the provided session templates, without having to write in both languages."""
+    url = "http://localhost:8795"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8795", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(language="fr-FR"):
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale=language, service_workers="block").new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def templates(page):
+                ready(page, url, ("/api/templates",))
+                open_templates(page)
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+
+            button = lambda page, name: page.locator(f"button:text-is(\"{name}\")")
+            offered = lambda page: page.evaluate("async () => (await (await fetch('/api/templates')).json()).sessions")
+            order = lambda page, body: page.evaluate("""async b => (await fetch("/api/account/sessiontemplate", {method: "POST", body: JSON.stringify(b),
+                headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}})).status""", body)
+            names = lambda page: page.locator(".exo h3").all_inner_texts()
+
+            david, visitor, english = phone(), phone(), phone("en-GB")
+            david.goto(f"{url}/#code={code}")
+            david.fill("#mdp-password", "david's password")
+            david.click("text=Enregistrer")
+            signed_in(david, "david")
+            templates(visitor)
+            visitor.click("text=Relaxation et statique")
+            assert visitor.locator("text=pour tous").count() == 0
+
+            # Nothing changed: leaving asks nothing. Something changed: it does, and the draft is still there
+            templates(david)
+            david.click("text=Relaxation et statique")
+            shot(david, "provided-session")
+            david.click("text=Modifier pour tous")
+            assert david.input_value("#ti-fr") == "Relaxation et statique" and david.input_value("#ti-en") and not david.is_visible("#ti-en")
+            step_back(david)
+            david.click("text=Modifier pour tous")
+            david.fill("#ti-fr", "Détente")
+            step_back(david)
+            david.wait_for_selector("text=Changements non enregistrés. Quitter ?")
+            shot(david, "leave")
+            david.click("text=Revenir au modèle")
+            assert david.input_value("#ti-fr") == "Détente" and offered(david) == []
+
+            # The French title only, an exercise in French only, a provided one, and one removed with its safety instruction
+            david.select_option("#autre-langue", "en")
+            david.fill("#ti-en", "")
+            button(david, "+ Exercice libre").click()
+            button(david, "Enregistrer").click()
+            david.wait_for_selector("text=Donnez un nom à l'exercice.")
+            david.fill("#nm-fr", "Bulles")
+            david.fill("#ls-fr", "Toujours à deux")
+            shot(david, "draft-exercise")
+            button(david, "Enregistrer").click()
+            button(david, "+ Exercice type").click()
+            david.click("text=Canards")
+            assert names(david)[-2:] == ["Bulles", "Canards"]
+            button(david, "Canards").click()
+            assert david.input_value("#nm-en") == "Duck dives", "A provided exercise brings both languages"
+            step_back(david)
+            button(david, "Statique hypercapnie").click()
+            david.click("text=Retirer")
+            button(david, "Sûr ?").click()
+            button(david, "Enregistrer").click()
+            check = david.locator("#verif")
+            check.wait_for()
+            assert check.locator("h3").all_inner_texts() == ["En français", "En anglais"]
+            assert check.locator("text=Maintien de la ronde").count() == 1 and check.locator("text=Bulles : Toujours à deux").count() == 1
+            shot(david, "draft")
+            assert offered(david) == []
+            david.context.set_offline(True)
+            david.click("text=Confirmer ces consignes de sécurité")
+            david.wait_for_selector("text=Impossible pour le moment")
+            david.context.set_offline(False)
+            button(david, "Enregistrer").click()
+            david.click("text=Confirmer ces consignes de sécurité")
+            david.wait_for_selector("button:has-text('Détente')")
+            assert "modifié" in david.locator("button", has_text="Détente").inner_text()
+            assert offered(david)[0]["en"]["titre"] == ""
+
+            # Everyone gets it, offline too, and in English what is only in French is shown as it is
+            templates(visitor)
+            visitor.context.set_offline(True)
+            visitor.click("text=Détente")
+            assert "Bulles" in visitor.inner_text("#app") and "modifié" not in visitor.inner_text("#app")
+            visitor.context.set_offline(False)
+            templates(english)
+            english.click("text=Détente")
+            text = english.inner_text("#app")
+            assert "Bulles" in text and "Toujours à deux" in text and "Duck dives" in text and "Warm-up" in text
+            english.click("text=Create a session")
+            assert english.input_value("#ti") == "Détente"
+            made = english.evaluate("JSON.parse(localStorage.getItem('bassin-2')).seances.at(-1)")
+            assert "fr" not in made and not any("fr" in e or "pour" in e for e in made["ex"]), "An ordinary session"
+
+            # At least one exercise
+            templates(david)
+            david.click("text=Demi-tours et hypercapnie")
+            david.click("text=Modifier pour tous")
+            while names(david):
+                david.locator(".exo h3 button").first.click()
+                david.click("text=Retirer")
+                button(david, "Sûr ?").click()
+            button(david, "Enregistrer").click()
+            david.wait_for_selector("text=Gardez au moins un exercice.")
+            step_back(david)
+            david.click("text=Quitter sans enregistrer")
+            assert david.locator("h3", has_text="Séries").count(), "The draft is gone"
+
+            # A new version provides something else: only the administrator is told
+            change = offered(david)[0]
+            base = {**change.pop("base"), "fin": "23:00"}
+            assert order(david, {"id": change.pop("id"), "session": change, "base": base}) == 200
+            templates(david)
+            david.click("#changes button")
+            assert david.locator("#compare h3", has_text="Texte fourni").count() == 1
+            shot(david, "compare-session")
+            templates(visitor)
+            assert visitor.locator("#changes").count() == 0
+            david.click("text=Garder ma version")
+            david.wait_for_selector("button:has-text('Détente')")
+            assert david.locator("#changes").count() == 0
+
+            # Delete, restore, and return to the provided text
+            david.click("text=Détente")
+            david.click("text=Supprimer pour tous")
+            david.click("text=Disparaît pour tous, sûr ?")
+            david.click("text=Modèles supprimés (1)")
+            shot(david, "deleted-session")
+            templates(visitor)
+            assert visitor.locator("text=Détente").count() == 0 and visitor.locator("text=supprimés").count() == 0
+            new_session(visitor)
+            david.click("text=Rétablir pour tous")
+            david.click("button:has-text('Détente')")
+            david.click("text=Revenir au texte fourni")
+            button(david, "Sûr ?").click()
+            david.wait_for_selector("button:has-text('Relaxation et statique')")
+            assert offered(david) == []
             assert not errors, errors
             browser.close()
         finally:
@@ -5421,7 +5582,7 @@ def late_answer():
             server.wait()
 
 
-TESTS = [sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
+TESTS = [sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, get_ready, setup_time, live_screen, demo]
 
 
 def main():

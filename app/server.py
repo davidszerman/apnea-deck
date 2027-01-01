@@ -40,6 +40,7 @@ GOALS = {"dist": 1000, "n": 50, "m": 1000, "inter": 3600, "stat": 3600, "puis": 
 MAX_LEVELS = 30
 # A provided exercise changed by the administrator
 EXERCISE_BYTES, EXERCISE_LINES, EXERCISE_LINE = 20_000, 100, 1000
+SESSION_TEMPLATE_BYTES = 200_000
 DISCIPLINES = ("statique", "dynamique", "deux")
 # Every empty session starts with this exercise and its safety instructions, so it cannot be deleted
 INTRODUCTION = "type-1"
@@ -126,6 +127,8 @@ CREATE TABLE IF NOT EXISTS emails(
 CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);
 -- Provided exercises that the administrator has changed or deleted. Without content, the exercise of the page is used.
 CREATE TABLE IF NOT EXISTS provided_exercises(id TEXT PRIMARY KEY, content TEXT, deleted INTEGER NOT NULL DEFAULT 0);
+-- The same for the provided session templates
+CREATE TABLE IF NOT EXISTS provided_sessions(id TEXT PRIMARY KEY, content TEXT, deleted INTEGER NOT NULL DEFAULT 0);
 -- Goals of the levels that the administrator has changed or added. The others are in the page.
 CREATE TABLE IF NOT EXISTS levels(code TEXT PRIMARY KEY, content TEXT NOT NULL);
 -- Default texts of the safety page that the administrator has changed. The others are in the page.
@@ -734,38 +737,79 @@ def read_exercise(value):
         clean["mep"] = value["mep"]
     for language in ("fr", "en"):
         words = value.get(language)
-        if not isinstance(words, dict) or not text(words, "nom").strip():
+        if not isinstance(words, dict) or not isinstance(words.get("nom"), str) or len(words["nom"]) > 200:
             raise ValueError
         lines = words.get("lignes")
         if not isinstance(lines, list) or len(lines) > EXERCISE_LINES \
                 or not all(isinstance(line, str) and len(line) <= EXERCISE_LINE for line in lines):
             raise ValueError
-        clean[language] = {"nom": words["nom"], "lignes": lines}
+        clean[language] = {"nom": words["nom"].strip(), "lignes": lines}
+    # No language is required: the page shows the words of the other one
+    if not clean["fr"]["nom"] and not clean["en"]["nom"]:
+        raise ValueError
     return clean
 
 
-def change_exercise(body):
-    """Change a provided exercise for everyone, in both languages, or delete it, or undo either.
-    "base" is the provided exercise the change was made from: the page compares it with its own after an update."""
+def read_session_template(value):
+    """A session template in both languages, with only the expected fields."""
+    if not isinstance(value, dict) or value.get("disc") not in ("statique", "dynamique"):
+        raise ValueError
+    clean = {"disc": value["disc"]}
+    for key in ("debut", "fin"):
+        if not re.fullmatch(r"([01][0-9]|2[0-3]):[0-5][0-9]", text(value, key)):
+            raise ValueError
+        clean[key] = value[key]
+    if "niv" in value:
+        levels = value["niv"]
+        if not isinstance(levels, list) or len(levels) > 50 \
+                or not all(isinstance(code, str) and re.fullmatch(r"[A-Z0-9]{2,8}", code) for code in levels):
+            raise ValueError
+        clean["niv"] = levels
+    for language in ("fr", "en"):
+        words = value.get(language)
+        if not isinstance(words, dict) or not all(
+            isinstance(words.get(key), str) and len(words[key]) <= longest for key, longest in (("titre", 200), ("note", 1000))
+        ):
+            raise ValueError
+        clean[language] = {key: words[key].strip() for key in ("titre", "note")}
+    if not clean["fr"]["titre"] and not clean["en"]["titre"]:
+        raise ValueError
+    exercises = value.get("ex")
+    if not isinstance(exercises, list) or not 1 <= len(exercises) <= 100:
+        raise ValueError
+    return {**clean, "ex": [read_exercise(exercise) for exercise in exercises]}
+
+
+# What is stored of each kind: its field in the request, its table, its identifiers, how it is read, and its largest size
+PROVIDED = {
+    "exercise": ("provided_exercises", r"type-[1-9][0-9]{0,2}", read_exercise, EXERCISE_BYTES),
+    "session": ("provided_sessions", r"modele-[1-9][0-9]{0,2}", read_session_template, SESSION_TEMPLATE_BYTES),
+}
+
+
+def change_provided(kind, body):
+    """Change a provided exercise or session template for everyone, in both languages, or delete it, or undo either.
+    "base" is the provided one the change was made from: the page compares it with its own after an update."""
+    table, pattern, read, largest = PROVIDED[kind]
     item = text(body, "id")
-    if not re.fullmatch(r"type-[1-9][0-9]{0,2}", item) or ("deleted" in body) == ("exercise" in body):
+    if not re.fullmatch(pattern, item) or ("deleted" in body) == (kind in body):
         raise ValueError
     content, deleted = None, body.get("deleted")
     if "deleted" in body:
         if not isinstance(deleted, bool) or deleted and item == INTRODUCTION:
             raise ValueError
-    elif body["exercise"] is not None:
-        content = json.dumps({**read_exercise(body["exercise"]), "base": read_exercise(body.get("base"))}, ensure_ascii=False)
-        if len(content.encode()) > EXERCISE_BYTES:
+    elif body[kind] is not None:
+        content = json.dumps({**read(body[kind]), "base": read(body.get("base"))}, ensure_ascii=False)
+        if len(content.encode()) > largest:
             raise ValueError
     with write_lock, database() as db:
-        db.execute("INSERT OR IGNORE INTO provided_exercises(id) VALUES(?)", (item,))
+        db.execute(f"INSERT OR IGNORE INTO {table}(id) VALUES(?)", (item,))
         if "deleted" in body:
             # Its changes are kept, to find them again if it is restored
-            db.execute("UPDATE provided_exercises SET deleted=? WHERE id=?", (deleted, item))
+            db.execute(f"UPDATE {table} SET deleted=? WHERE id=?", (deleted, item))
         else:
-            db.execute("UPDATE provided_exercises SET content=? WHERE id=?", (content, item))
-        db.execute("DELETE FROM provided_exercises WHERE content IS NULL AND deleted=0")
+            db.execute(f"UPDATE {table} SET content=? WHERE id=?", (content, item))
+        db.execute(f"DELETE FROM {table} WHERE content IS NULL AND deleted=0")
     return {"ok": True}
 
 
@@ -946,16 +990,19 @@ def read_templates(reader, admin=False):
             # "enc" is the name of the instructor
             items.append({"kind": kind, "item": {k: v for k, v in json.loads(content).items() if k != "enc"}})
         hidden = [row[0] for row in db.execute("SELECT id FROM hidden_templates ORDER BY id")]
-        exercises = []
-        for item, content, deleted in db.execute("SELECT id, content, deleted FROM provided_exercises ORDER BY id"):
-            change = json.loads(content) if content and (admin or not deleted) else {}
-            if not admin:
-                change.pop("base", None)
-            exercises.append({"id": item, **change, **({"deleted": True} if deleted else {})})
+        provided = {}
+        for kind, (table, *_) in PROVIDED.items():
+            provided[kind] = []
+            for item, content, deleted in db.execute(f"SELECT id, content, deleted FROM {table} ORDER BY id"):
+                change = json.loads(content) if content and (admin or not deleted) else {}
+                if not admin:
+                    change.pop("base", None)
+                provided[kind].append({"id": item, **change, **({"deleted": True} if deleted else {})})
         levels = [{"code": code, **json.loads(content)} for code, content in db.execute("SELECT * FROM levels ORDER BY code")]
         sheet = {language: json.loads(content) for language, content in db.execute("SELECT * FROM sheet_texts ORDER BY language")}
         goals_text = dict(db.execute("SELECT * FROM goals_texts ORDER BY language").fetchall())
-    return {"items": items, "hidden": hidden, "exercises": exercises, "levels": levels, "sheet": sheet, "goalsText": goals_text}
+    return {"items": items, "hidden": hidden, "exercises": provided["exercise"], "sessions": provided["session"],
+            "levels": levels, "sheet": sheet, "goalsText": goals_text}
 
 
 def read_versions(owner, kind, item_id):
@@ -1265,7 +1312,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == "template" and account["admin"]:
                 return self.reply(200, hide_template(body))
             if action == "exercise" and account["admin"]:
-                return self.reply(200, change_exercise(body))
+                return self.reply(200, change_provided("exercise", body))
+            if action == "sessiontemplate" and account["admin"]:
+                return self.reply(200, change_provided("session", body))
             if action == "level" and account["admin"]:
                 return self.reply(200, change_level(body))
             if action == "sheet" and account["admin"]:

@@ -7,12 +7,14 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Added
 
 - “+ New session template” in the library, like “+ New saved exercise”. It starts with the introduction and its safety instructions.
+- The administrator can change the provided session templates for everyone, delete them and restore them, like the exercises. Safety instructions that change are compared and confirmed before saving. (#98)
 
 ### Changed
 
 - “Manage accounts” is now in the settings, under “Administration”, with the other pages of the administrator, instead of “My account”.
 - “My account” shows the first name, last name and e-mail address directly, and they are changed there. A new address still needs the password and a link to confirm it.
 - Administrator's forms in French and English show the language of the app first, and the other one on demand (“Other language to change”). A text changed in one language only is pointed out.
+- Neither French nor English is required any more in the provided exercises: an empty field takes the text of the other language. (#98)
 - “Offer to everyone” is now “Add to shared”, and it is at the top of a saved exercise or template. What the administrator adds moves from “Mine” to “Shared”, where they can still change it, and the app confirms it.
 
 ## 1.7.0
