@@ -35,6 +35,8 @@ TEMPLATE_KINDS = ("modeles", "biblio")
 GOALS = {"dist": 1000, "n": 50, "m": 1000, "inter": 3600, "stat": 3600, "puis": 1000, "puisT": 3600, "prof": 300}
 MAX_LEVELS = 30
 MAX_BYTES, MAX_ITEMS, REVISIONS = 200_000, 3000, 20
+# Fields of the safety page of the printed sheet. Only the last two can be empty.
+SHEET_FIELDS, SHEET_OPTIONAL, SHEET_TEXT = ("prerequis", "avant", "pendant", "sortie", "probleme", "aCote", "notes"), ("aCote", "notes"), 1000
 # Space-separated origins allowed to embed the app, for example a dashboard
 FRAME_ANCESTORS = " ".join(["'self'", *os.environ.get("APNEA_DECK_FRAME_ANCESTORS", "").split()])
 CSP = (
@@ -111,6 +113,8 @@ CREATE TABLE IF NOT EXISTS emails(
 CREATE TABLE IF NOT EXISTS hidden_templates(id TEXT PRIMARY KEY);
 -- Goals of the levels that the administrator has changed or added. The others are in the page.
 CREATE TABLE IF NOT EXISTS levels(code TEXT PRIMARY KEY, content TEXT NOT NULL);
+-- Default texts of the safety page that the administrator has changed. The others are in the page.
+CREATE TABLE IF NOT EXISTS sheet_texts(language TEXT PRIMARY KEY, content TEXT NOT NULL);
 -- Accounts linked to an identity provider: its address and its technical identifier, nothing else
 CREATE TABLE IF NOT EXISTS identities(
   account INTEGER PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE(issuer, subject));""")
@@ -643,6 +647,29 @@ def change_level(body):
     return {"ok": True}
 
 
+def change_sheet(body):
+    """Store the default texts of the safety page for everyone, in both languages. What is left out gets the text of the page back."""
+    clean = {}
+    for language in ("fr", "en"):
+        texts = body.get(language)
+        if not isinstance(texts, dict):
+            raise ValueError
+        clean[language] = {}
+        for key in SHEET_FIELDS:
+            if key not in texts:
+                continue
+            lines = texts[key]
+            if not isinstance(lines, list) or not all(isinstance(line, str) and line.strip() for line in lines):
+                raise ValueError
+            if len("\n".join(lines)) > SHEET_TEXT or not lines and key not in SHEET_OPTIONAL:
+                raise ValueError
+            clean[language][key] = lines
+    with write_lock, database() as db:
+        for language, texts in clean.items():
+            db.execute("INSERT OR REPLACE INTO sheet_texts VALUES(?,?)", (language, json.dumps(texts, ensure_ascii=False)))
+    return {"ok": True}
+
+
 def create_admin(name):
     """Command line: create the administrator, or let them choose a new password."""
     try:
@@ -700,7 +727,7 @@ def read_public(reader, admin):
 
 def read_templates(reader):
     """Templates that administrators offer to everyone, except the reader's own, and the provided ones they hid.
-    With them, the goals of the levels that the administrator has changed or added."""
+    With them, the goals of the levels and the texts of the safety page that the administrator has changed."""
     items, size = [], 0
     with database() as db:
         for kind, content in db.execute(
@@ -715,7 +742,8 @@ def read_templates(reader):
             items.append({"kind": kind, "item": {k: v for k, v in json.loads(content).items() if k != "enc"}})
         hidden = [row[0] for row in db.execute("SELECT id FROM hidden_templates ORDER BY id")]
         levels = [{"code": code, **json.loads(content)} for code, content in db.execute("SELECT * FROM levels ORDER BY code")]
-    return {"items": items, "hidden": hidden, "levels": levels}
+        sheet = {language: json.loads(content) for language, content in db.execute("SELECT * FROM sheet_texts ORDER BY language")}
+    return {"items": items, "hidden": hidden, "levels": levels, "sheet": sheet}
 
 
 def read_versions(owner, kind, item_id):
@@ -1003,6 +1031,8 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, hide_template(body))
             if action == "level" and account["admin"]:
                 return self.reply(200, change_level(body))
+            if action == "sheet" and account["admin"]:
+                return self.reply(200, change_sheet(body))
             if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate") and account["admin"]:
                 return self.reply(200, manage(action, body))
             self.reply(403, {"error": "Request refused"})

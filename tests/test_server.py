@@ -268,6 +268,26 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.post("template", {"id": "type-3", "hidden": False}, david)[0], 200)
         self.assertEqual(read("")["hidden"], [])
 
+    def test_sheet_texts(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        sheet = lambda cookie="": self.get(cookie, "/api/templates")["sheet"]
+        change = lambda fr, en, cookie=david: self.post("sheet", {"fr": fr, "en": en}, cookie)[0]
+        texts = {"avant": ["Calme", "Pas d'hyperventilation"], "aCote": [], "notes": ["Ligne 1"]}
+
+        self.assertEqual(sheet(), {})
+        self.assertEqual(change(texts, {}, bob), 403)
+        self.assertEqual(change(texts, {}, None), 401)
+        for wrong in (None, [], {"avant": "text"}, {"avant": []}, {"probleme": [" "]}, {"notes": [1]}, {"notes": ["x" * 1001]}):
+            self.assertEqual(change(texts, wrong), 400, wrong)
+        self.assertEqual(sheet(), {}, "Both languages or nothing")
+        self.assertEqual(change({**texts, "other": ["ignored"]}, {"pendant": ["Slowly"]}), 200)
+        # Everyone reads them, without an account too
+        for cookie in ("", bob, david):
+            self.assertEqual(sheet(cookie), {"fr": texts, "en": {"pendant": ["Slowly"]}})
+        self.assertEqual(change({}, {}), 200)
+        self.assertEqual(sheet(), {"fr": {}, "en": {}})
+
     def test_levels(self):
         david = self.admin()
         bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]

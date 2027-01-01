@@ -4,6 +4,17 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- “Safety page” in each session and personal template: change the safety requirements, the advice and the notes of the printed sheet (print, PDF and Word). It also opens from the print page. An emptied safety field gets the default text back. (#41)
+- With accounts, the administrator sets the default texts in French and English, and can return to the provided ones. Sessions follow them, old ones included, except for the fields changed in the session. (#41)
+- A safety text is always printed on this page and cannot be edited: “Never hyperventilate, never hold your breath without supervision.” The alert line cannot be edited either. The other provided texts do not change. (#41)
+- A message when the safety page is longer than one page. (#41)
+
+### Before updating
+
+- Back up the `data` folder. A table is added for the default texts, and existing sessions do not change. An earlier version ignores the new texts.
+
 ## 1.6.2
 
 ### Added

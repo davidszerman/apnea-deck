@@ -19,6 +19,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
 - **Optional debrief**: note what was done, skipped, changed or replaced.
 - **Print and export**: PDF or Word, to bring a paper copy to the pool. The files are in landscape, named with the date and the title, and made on the phone, even offline. The exercises are kept on one page when possible, followed by a safety page with room for notes.
+- **Safety page**: its texts can be changed for each session: requirements, advice and notes. Two lines are always printed: never hyperventilate or hold your breath without supervision, and the emergency alert. With accounts, the administrator sets the default texts in French and English.
 - **Duplicate** an existing session to prepare the next one.
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
 - **Optional OIDC sign-in**: with accounts, use an identity provider such as Authentik in addition to passwords.
@@ -111,7 +112,7 @@ Accounts are off by default. When they are on, each account has its own sessions
 | `open` | Anyone who can reach the address |
 | `closed` | Only the administrator, who sends the person a link to choose a password |
 
-- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username and the instructor's name. Debriefs and session dates are never public. The administrator can hide someone else's public session, without changing or deleting it.
+- **Public sessions**: sessions are private until their creator makes them public. Anyone who can reach the address can then view, run and print them, and see the username, the instructor's name and the texts of its safety page. Debriefs and session dates are never public. The administrator can hide someone else's public session, without changing or deleting it.
 - **Templates**: session templates and saved exercises are private to each account. The administrator can offer their own to everyone, including people without an account, and hide the ones provided with the app. The instructor's name is not included.
 - **Forgotten password**: the administrator creates a link in “Manage accounts”. It works once, for 24 hours. With [account e-mails](#account-e-mails), people can also receive a link themselves. The administrator runs the command of step 3 again for their own account.
 - **Removing access**: a device stays signed in for 180 days, renewed as it is used. “Deactivate”, in “Manage accounts”, signs the account out of all its devices. Nothing is erased, its public sessions stay visible, and “Reactivate” restores access.
