@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.7.1
+
+**Before updating: back up the `data` folder.** The database gets one more table at startup. Nothing already saved changes. Reload the page on each phone.
+
 ### Added
 
 - “+ New session template” in the library, like “+ New saved exercise”. It starts with the introduction and its safety instructions.
