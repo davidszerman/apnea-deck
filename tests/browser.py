@@ -75,6 +75,18 @@ def tab(page, number):
     return page
 
 
+# "Imprimer" on the page of a session, "Imprimer, PDF ou Word" elsewhere
+PRINT = "button:text-matches('^(Imprimer|Print)')"
+
+
+def action(page, name):
+    """Touch a rare action of a session: it is behind the three dots on its page."""
+    dots = page.locator("#actions [aria-expanded=false]")
+    if dots.count():
+        dots.click()
+    page.locator(f"button:text-is('{name}')").first.click()
+
+
 def open_library(page):
     return tab(page, 1)
 
@@ -226,7 +238,7 @@ def shared():
             assert "Changed offline" in [s["titre"] for s in stored()["seances"]], "The change is sent later"
 
             edit_row(a.locator(".ligne").first)
-            a.click("text=Imprimer, PDF ou Word")
+            a.click(PRINT)
             with a.expect_download() as download:
                 a.click("text=Télécharger en Word")
             assert download.value.suggested_filename.endswith(".docx")
@@ -265,7 +277,7 @@ def shared():
             a.click("text=Relaxation et statique")
             assert a.input_value("#en") == "Alice" and a.locator(".carte h3").count() == 7
             a.fill("#ti", "From a template")
-            a.click("text=Enregistrer comme modèle")
+            action(a, "Enregistrer comme modèle")
             a.wait_for_selector("h2:text-is('Séance modèle')")
             assert a.locator("#en").count() == 0 and a.locator("text=Proposer à tous").count() == 0
             a.fill("#ti", "My template")
@@ -358,14 +370,14 @@ def shared():
             page.fill("#da", day(5))
             page.dispatch_event("#da", "change")
             page.wait_for_selector("text=Marquer comme faite")
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert page.input_value("#xd") == day(5)
             step_back(page)
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             text = page.input_value("#tx")
             assert text.startswith(f"# missed | {day(5)}, 12:00-13:00"), text
             step_back(page)
-            page.click("button:text-is('Dupliquer')")
+            action(page, "Dupliquer")
             assert page.input_value("#da") == "", "A copy has no date"
             step_back(page)
             paste_page(page)
@@ -460,7 +472,7 @@ def shared():
             assert boxes() == [True, False] and values() == ["1:00", "1:00", "1:10", "1:20", "1:30"]
             save()
             assert timers()["Pairs"] == before["Pairs"]
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             assert "> 4 x 1:00 récup 1:00 1:10 1:20 1:30 binômes" in page.input_value("#tx")
             step_back(page)
             if os.environ.get("SHOTS"):
@@ -505,10 +517,10 @@ def shared():
             page.fill("#imp", source)
             page.click("button:text-is('Ajouter')")
             assert timers() == {name: timer for name, (_, timer) in lines.items()}, timers()
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             assert page.input_value("#tx").split("\n", 1)[1] == source.split("\n", 1)[1]
             step_back(page)
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             sheet = page.inner_text("#fiche")
             for summary in ("4 x 25 / 50 / 50 / 75 m, départs après 0:10 / 0:20 / 0:30", "3 x 25 m, inspirations 6 / 1", "3 x 0:10, inspirations 6 / 5, signal"):
                 assert summary in sheet, sheet
@@ -851,7 +863,7 @@ def accounts():
             visitor.click("text=Bob's session")
             assert visitor.locator("text=Dupliquer dans mon compte").count() == 0
             visitor.click("text=Lancer cette séance")
-            assert visitor.locator("#actions button").all_inner_texts() == ["Imprimer, PDF ou Word"], "Not their session: no template nor copy from here"
+            assert visitor.locator("#actions button").all_inner_texts() == ["Imprimer"], "Not their session: no template nor copy from here"
             visitor.click("text=Démarrer la séance")
             visitor.wait_for_selector("#live")
             bob.evaluate("""async () => {
@@ -899,7 +911,7 @@ def accounts():
             # Templates: only the administrator offers them to everyone, and anyone can use them
             home(bob)
             edit_row(bob.locator(".ligne", has_text="Bob's session"))
-            bob.click("text=Enregistrer comme modèle")
+            action(bob, "Enregistrer comme modèle")
             assert bob.locator("text=Proposer à tous").count() == 0
             bob.fill("#ti", "Bob's template")
             sent(bob)
@@ -1408,7 +1420,7 @@ def estimates():
             page.fill("#nl", "2")
             page.fill("#t25", "0:30")
             check(Sign="4:46")
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             text = page.input_value("#tx")
             assert text == source.replace("1 ligne ", "2 lignes ").replace("en 0:25", "en 0:30"), text
             step_back(page)
@@ -1423,7 +1435,7 @@ def estimates():
             page.select_option("#di", "dynamique")
             card("Gap").locator("text=Utiliser cette durée").click()
             assert session()["ex"][1]["min"] == 3, "2 min 34, rounded up: the setup is not part of it"
-            page.click("text=Dupliquer")
+            action(page, "Dupliquer")
             assert session()["nageurs"] == 8
             page.fill("#np", "")
             check(Sign=None, Gap=None)
@@ -1468,10 +1480,10 @@ def estimates():
             step_back(page)
 
             # The safety reminder follows the start rule, and the timer never shows the estimate
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert "1 x 50 m, 30 s d'écart entre nageurs" in page.inner_text("#fiche")
             step_back(page)
-            page.click("text=Enregistrer comme modèle")
+            action(page, "Enregistrer comme modèle")
             assert not {"nageurs", "couloirs", "t25"} & set(stored(page)["modeles"][-1]) and page.locator("#np").count() == 0
             step_back(page)
             step_back(page)
@@ -1550,7 +1562,7 @@ def levels():
             assert session()["note"] == "niveaux tous" and "niv" not in session(), session()
             assert page.locator(".niv input").count() == 5 and page.locator(".niv input:checked").count() == 0
             assert safety not in text(page)
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert safety not in page.inner_text("#fiche")
             step_back(page)
             for code, goals in {
@@ -1576,7 +1588,7 @@ def levels():
             shot(page, "levels-session", full_page=True)
 
             # Printed sheet, Word file, text, template, copy
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             # A dynamic session: distance, series and other tests, not static nor depth
             content = page.inner_text("#fiche")
             assert "Distance : 50 m" in content and "Autres épreuves" in content and safety in content
@@ -1592,11 +1604,11 @@ def levels():
             ElementTree.fromstring(document)
             assert "Objectifs AP" in document and safety in document
             step_back(page)
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             french = page.input_value("#tx")
             assert ", niveaux AP IE, niveaux tous" in french, french
             step_back(page)
-            page.click("text=Enregistrer comme modèle")
+            action(page, "Enregistrer comme modèle")
             assert stored(page)["modeles"][-1]["niv"] == ["IE", "AP"]
             page.click("text=Créer une séance")
             assert session()["niv"] == ["IE", "AP"]
@@ -1608,7 +1620,7 @@ def levels():
                 page.click(f"text=Apnée {kind}")
                 page.locator(".pile button", has_text="min d'exercices").last.click()
                 page.locator(".niv label:text-is('ACEL')").click()
-                page.click("text=Imprimer, PDF ou Word")
+                page.click(PRINT)
                 pages = len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True)))
                 assert pages == 2, (kind, pages)
             page.goto(url)
@@ -1770,7 +1782,7 @@ def goals_text():
 
             def sheet(page, expected):
                 """The same text when printing, in the PDF and in the Word file. The safety page keeps its two lines."""
-                page.click("text=Imprimer, PDF ou Word")
+                page.click(PRINT)
                 texts = pdf_pages(download(page, "Télécharger en PDF").path())
                 with zipfile.ZipFile(download(page, "Télécharger en Word").path()) as word:
                     document = word.read("word/document.xml").decode()
@@ -1818,9 +1830,9 @@ def goals_text():
             sheet(admin, mine)
 
             # Kept in a copy, a template, a session made from it, and during the session
-            admin.click("button:text-is('Dupliquer')")
+            action(admin, "Dupliquer")
             assert session("Mine (copie)")["avis"] == mine
-            admin.click("text=Enregistrer comme modèle")
+            action(admin, "Enregistrer comme modèle")
             assert db(admin)["modeles"][-1]["avis"] == mine and admin.locator("text=Modifier ce texte").count() == 1
             admin.click("button:text-is('Créer une séance')")
             assert db(admin)["seances"][-1]["avis"] == mine
@@ -1840,7 +1852,7 @@ def goals_text():
             admin.click("text=Modifier ce texte")
             admin.fill("#av", "Jamais seul 🐟")
             step_back(admin)
-            admin.click("text=Imprimer, PDF ou Word")
+            admin.click(PRINT)
             admin.click("button:text-is('Télécharger en PDF')")
             assert "🐟" in admin.inner_text(".page")
             step_back(admin)
@@ -1951,7 +1963,7 @@ def printing():
                 paste_page(page)
                 page.fill("#imp", source)
                 page.click("button:text-is('Ajouter')" if fr else "button:text-is('Add')")
-                page.click("text=Imprimer, PDF ou Word" if fr else "text=Print, PDF or Word")
+                page.click(PRINT)
                 content = page.inner_text("#fiche")
                 for i in range(steps):
                     for line in [f"Safety {i + 1}"] + [f"Instruction {i + 1}.{j + 1}." for j in range(lines)]:
@@ -2034,7 +2046,7 @@ def sheet_details():
             paste(page, "# Séance statique | 20:00-21:00, statique, niveaux AP IE\n## Cœur à l'eau | 5\n! Sécurité d'abord…\nÉlan « doux » – 10 €")
             page.fill("#da", "2027-01-05")
             page.fill("#en", "Encadrant")
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert page.title() == "2027-01-05-Seance-statique", page.title()
             assert "objectif du jour" not in page.inner_text("#fiche").lower()
             for part in ("p1", "p2"):
@@ -2065,11 +2077,11 @@ def sheet_details():
             step_back(page)
             assert page.title() == "Bord de bassin"
             page.fill("#ti", "🐬")
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert page.title() == "2027-01-05-Seance-statique", page.title()
             step_back(page)
             page.fill("#ti", "Œufs & apnée / été")
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert page.title() == "2027-01-05-OEufs-apnee-ete", page.title()
             assert not errors, errors
             browser.close()
@@ -2141,7 +2153,7 @@ def safety_page():
 
             # Nothing changed: the texts of before, and the line that is always printed
             edit("Mine")
-            admin.click("text=Imprimer, PDF ou Word")
+            admin.click(PRINT)
             provided = [
                 ["Prérequis sécurité", "O2|POS|Sac de secours|Moyen de communication", ""],
                 ["Sécurité", "Toujours", always],
@@ -2177,9 +2189,9 @@ def safety_page():
             step_back(admin)
 
             # Kept in a copy, a template, a session made from it, and a debrief
-            admin.click("button:text-is('Dupliquer')")
+            action(admin, "Dupliquer")
             assert session("Mine (copie)")["secu"] == mine
-            admin.click("text=Enregistrer comme modèle")
+            action(admin, "Enregistrer comme modèle")
             assert db(admin)["modeles"][-1]["secu"] == mine
             admin.click("button:text-is('Créer une séance')")
             assert db(admin)["seances"][-1]["secu"] == mine
@@ -2199,7 +2211,7 @@ def safety_page():
             shot(admin, "safety-admin")
             step_back(admin)
             edit("Old")
-            admin.click("text=Imprimer, PDF ou Word")
+            admin.click(PRINT)
             followed = [list(row) for row in provided]
             followed[2][2], followed[3][2] = "Nouveau texte", "Remonter dès que besoin"
             assert rows(admin) == followed, rows(admin)
@@ -2217,7 +2229,7 @@ def safety_page():
             visitor.reload()
             open_public(visitor)
             visitor.locator(".ligne > button", has_text="Mine").click()
-            visitor.click("text=Imprimer, PDF ou Word")
+            visitor.click(PRINT)
             changed[3][2] = "Remonter dès que besoin"
             assert rows(visitor) == changed, rows(visitor)
             assert not visitor.locator("text=Modifier la page sécurité").count()
@@ -2225,17 +2237,17 @@ def safety_page():
             paste_page(visitor)
             visitor.fill("#imp", "# English | 20:00-21:00, static\n## Step | 5")
             visitor.click("button:text-is('Add')")
-            visitor.click("text=Print, PDF or Word")
+            visitor.click(PRINT)
             english = rows(visitor)
             assert english[1] == ["Safety", "Always", "Never hyperventilate, never hold your breath without supervision."], english
             assert english[5][2].split("|")[1] == "Alert: lifeguards, local emergency number (112 in Europe)" and english[6] == ["Notes", "", "English note"]
 
             # Too long for one page: a message, and nothing removed
-            admin.click("button:text-is('Page sécurité')")
+            action(admin, "Page sécurité")
             for key in ("avant", "pendant", "sortie"):
                 admin.fill(f"#se-{key}", "\n".join(f"{key} {i}" for i in range(30)))
             step_back(admin)
-            admin.click("text=Imprimer, PDF ou Word")
+            admin.click(PRINT)
             assert "La page sécurité dépasse une page." in admin.inner_text("[role=status] .alerte")
             assert not admin.locator("text=Les exercices ne tiennent pas").count()
             pages = files(admin, *(f"{key} {i}" for key in ("avant", "pendant", "sortie") for i in range(30)), "Matériel : planches", alert)
@@ -2636,7 +2648,7 @@ Calm
 ## Swim | 60
 > 3 x 25 m inspirations 4""")
             look = lambda i: page.evaluate("i => { const l = []; for (const e of document.querySelectorAll(i + ',' + i + ' *')) { const s = getComputedStyle(e); l.push(s.color + s.backgroundColor + s.borderTopColor) } return l }", i)
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             sheet = look("#fiche")
             step_back(page)
             launch(page)
@@ -2685,7 +2697,7 @@ Calm
             page.click("summary")
             edit_row(page.locator(".ligne").first)
             readable("session")
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             readable("print page")
             assert look("#fiche") == sheet, "Same printed sheet"
             page.emulate_media(media="print")
@@ -2765,7 +2777,7 @@ def voice():
             page.evaluate("voices.unshift({ name: 'fr', lang: 'fr-FR', localService: true })")
 
             # Copies and templates keep it, and changing the copy does not touch the original
-            page.click("text=Enregistrer comme modèle")
+            action(page, "Enregistrer comme modèle")
             page.fill("#vx0", "20")
             page.fill("#vx1", "")
             assert db()["modeles"][-1]["voix"]["reste"] == [20] and db()["seances"][-1]["voix"]["reste"] == [30, 10]
@@ -2921,7 +2933,7 @@ def cycles():
             assert len(db()["seances"]) == 6 and len(db()["cycles"]) == 2
             a.locator(".pile > button", has_text="Six weeks").click()
             a.locator(".carte", has_text="Made here").locator("text=Modifier").click()
-            a.click("text=Supprimer la séance")
+            action(a, "Supprimer la séance")
             a.click("text=Confirmer la suppression")
             assert a.inner_text("#avance") == "1 séance faite sur 1. Cycle terminé"
             home()
@@ -2951,17 +2963,24 @@ def cycles():
             shown = lambda: a.locator("#actions button").all_inner_texts()
             open_one = lambda: a.locator(".ligne > button", has_text="One").first.click()
             open_one()
-            assert shown() == ["Modifier", "Imprimer, PDF ou Word", "Enregistrer comme modèle", "Dupliquer"]
+            assert shown() == ["Modifier", "Imprimer", "⋯"] and not a.locator("#plus").is_visible()
+            a.click("#actions >> text=⋯")
+            assert a.locator("#plus button:visible").all_inner_texts() == ["Dupliquer", "Enregistrer comme modèle", "Copier le texte", "Page sécurité", "Supprimer la séance"]
+            action(a, "Page sécurité")
+            step_back(a)
+            action(a, "Copier le texte")
+            assert "One" in a.input_value("#tx")
+            step_back(a)
             a.fill("#pd", "12:10")
             a.dispatch_event("#pd", "change")
-            a.click("#actions >> text=Imprimer, PDF ou Word")
+            a.click("#actions >> text=Imprimer")
             assert a.locator("text=Télécharger en PDF").count()
             step_back(a)
-            a.click("#actions >> text=Enregistrer comme modèle")
+            action(a, "Enregistrer comme modèle")
             assert db()["modeles"][-1]["titre"] == "One" and "enc" not in db()["modeles"][-1] and db()["seances"] == before
             home()
             open_one()
-            a.click("#actions >> text=Dupliquer")
+            action(a, "Dupliquer")
             assert a.input_value("#ti") == "One (copie)"
             copies = [s for s in db()["seances"] if s["titre"] == "One (copie)"]
             assert copies[-1]["debut"] == "12:00" and "faite" not in copies[-1] and len(db()["seances"]) == len(before) + 1
@@ -3022,7 +3041,7 @@ def earlier_versions():
             assert page.input_value("#ti") == "Third"
 
             # The other kinds, changed then deleted
-            page.click("text=Enregistrer comme modèle")
+            action(page, "Enregistrer comme modèle")
             page.fill("#ti", "Template")
             home()
             page.click("text=Nouveau cycle")
@@ -3148,7 +3167,7 @@ Calm
             a.select_option("#bips", "10")
             a.click("text=Rendre publique")
             a.click("text=Visible par tous, sûr ?")
-            a.click("text=Enregistrer comme modèle")
+            action(a, "Enregistrer comme modèle")
             home(a)
             open_library(a)
             a.click("text=+ Nouvel exercice type")
@@ -3334,7 +3353,7 @@ Rest""")
             assert lines(1) == ["Rest", "! Hold the edge"]
 
             # The pasted format does not change, and the timer shows the safety lines in red
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             assert "4 x 50 m\n! Watch the diver\n! Never alone\n! Stay close" in page.input_value("#tx")
             step_back(page)
             step_back(page)
@@ -3382,10 +3401,10 @@ def get_ready():
             edit = lambda i: page.locator(".carte", has_text=f"E{i}").locator("text=Modifier").click()
             save = lambda: page.click("button:text-is('Enregistrer')")
             assert [ch(i).get("avant") for i in range(9)] == [30, 10, 10, 10, 10, 10, 600, 45, None]
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             assert page.input_value("#tx") == source
             step_back(page)
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert "puis 0:30 de récupération, préparation 0:30" in page.inner_text("#fiche")
             step_back(page)
 
@@ -3646,7 +3665,7 @@ def setup_time():
             page.fill("#me", "5")
             save()
             assert cards() == ["5", "22", "15", "5"]
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             assert "## Plain | 10 | mise en place 5\n" in page.input_value("#tx") and "## Timer | 20\n" not in page.input_value("#tx"), "Timer is not a name that gives its type"
             copied = page.input_value("#tx")
             back()
@@ -3688,11 +3707,11 @@ def setup_time():
             assert total() == 30 and [e.get("mep") for e in last()["ex"]] == [5, None, None, 1], "The setup is never shortened"
 
             # Copies
-            page.click("text=Enregistrer comme modèle")
+            action(page, "Enregistrer comme modèle")
             assert [e.get("mep") for e in db(page)["modeles"][-1]["ex"]] == [5, None, None, 1] and total() == 30
             page.click("text=Créer une séance")
             assert total() == 30
-            page.click("text=Dupliquer")
+            action(page, "Dupliquer")
             assert total() == 30
             page.click("text=+ Exercice type")
             assert "22 min (exercice 20, mise en place 2)" in page.locator(".pile button", has_text="Mine").inner_text()
@@ -3712,10 +3731,10 @@ def setup_time():
             page.evaluate("document.getElementById('faites').open = true")
             edit_row(row("done"))
             assert total() == 42 and page.locator("#me").count() == 0
-            page.click("text=Copier le texte")
+            action(page, "Copier le texte")
             assert "## Timer | 20 | mise en place 2\n" in page.input_value("#tx")
             back()
-            page.click("text=Dupliquer")
+            action(page, "Dupliquer")
             assert total() == 44
             back()
             page.evaluate("document.getElementById('faites').open = true")
@@ -3728,8 +3747,9 @@ def setup_time():
             go_home(page)
             row("five").locator("button").first.click()
             page.fill("#pd", "12:00")
-            assert "12:05 à 12:32" in text() and "27 min (exercice 22, mise en place 5)" in text()
-            page.click("text=Imprimer, PDF ou Word")
+            line = page.locator("#horaire > div").nth(1).inner_text()
+            assert line.startswith("12:05") and "exercice 22, mise en place 5" in line and line.endswith("27 min"), line
+            page.click(PRINT)
             sheet = page.inner_text("#fiche")
             assert "12:05 - 12:32" in sheet and "27’" in sheet and "52’" in sheet, sheet
             printed = pdf_pages(download(page, "Télécharger en PDF").path())[0]
@@ -3899,7 +3919,7 @@ def demo():
             assert page.locator("text=Earlier versions").count() == 0
             step_back(page)
             page.click("button:has-text('Turns and hypercapnia')")
-            page.click("text=Print, PDF or Word")
+            page.click(PRINT)
             with page.expect_download() as download:
                 page.click("text=Download as PDF")
             assert "2027-06-13" in download.value.suggested_filename
@@ -4075,7 +4095,7 @@ In pairs""")
             page.select_option("#bips", "3")
             assert "bips" not in db()["seances"][-1]
             page.select_option("#bips", "10")
-            page.click("text=Enregistrer comme modèle")
+            action(page, "Enregistrer comme modèle")
             assert db()["modeles"][-1]["bips"] == 10 and page.input_value("#bips") == "10"
             page.select_option("#bips", "5")
             assert db()["modeles"][-1]["bips"] == 5 and db()["seances"][-1]["bips"] == 10, "The copy does not touch the original"
@@ -4226,7 +4246,7 @@ def cycle_of_session():
             row = lambda title: page.locator(".ligne", has_text=title)
             row("Alone").locator("button").first.click()
             assert not page.locator("#cycle").count()
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert not page.locator("#xc").count() and "cycle" not in page.inner_text("#fiche").lower()
             home()
             # The line opens the cycle, from both pages. An empty goal is not shown.
@@ -4250,7 +4270,7 @@ def cycle_of_session():
             # Sheet: on both pages of each format, without the goal of the cycle
             row("Two").locator("button").first.click()
             shot("cycle-session")
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             shot("cycle-sheet")
 
             def sheet():
@@ -4265,7 +4285,7 @@ def cycle_of_session():
             page.uncheck("#xc")
             assert sheet() == [False] * 5
             step_back(page)
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert page.is_checked("#xc"), "Checked again each time"
             home()
 
@@ -4275,7 +4295,7 @@ def cycle_of_session():
             home()
             row("Two").locator("button").first.click()
             assert page.evaluate("document.documentElement.scrollWidth") <= 384
-            page.click("text=Imprimer, PDF ou Word")
+            page.click(PRINT)
             assert "certains caractères : 🐬." in page.inner_text("[role=status] .alerte")
             page.uncheck("#xc")
             assert not page.locator("[role=status] .alerte").count()
@@ -4301,9 +4321,9 @@ def cycle_of_session():
                 hidden = lambda: not reader.locator("#cycle, #xc").count() and "six weeks" not in reader.inner_text("body").lower()
                 open_public(reader)
                 reader.locator(".ligne", has_text="Two").locator("button").first.click()
-                for button in ("Imprimer, PDF ou Word", "‹ Retour", "Lancer cette séance", "Imprimer, PDF ou Word"):
+                for button in (PRINT, "text=‹ Retour", "text=Lancer cette séance", PRINT):
                     assert hidden()
-                    reader.click(f"text={button}")
+                    reader.click(button)
                 assert reader.locator("#fiche").count() and hidden()
                 for path in ("/api/public", "/api"):
                     answer = reader.evaluate("path => fetch(path).then(r => r.text())", path)
@@ -4321,7 +4341,7 @@ def cycle_of_session():
             choose(page, "#langue", "en")
             row("Two").locator("button").first.click()
             assert page.inner_text("#cycle").split() == "Cycle “Six weeks”, session 1 of 2 Goal of the cycle: Longer sets".split(), page.inner_text("#cycle")
-            page.click("text=Print, PDF or Word")
+            page.click(PRINT)
             assert "Show the cycle" in page.inner_text("label.coche") and "cycle “six weeks”, session 1 of 2" in page.inner_text("#fiche").lower()
             assert not errors, errors
             browser.close()
@@ -4404,7 +4424,7 @@ def exam_tests():
                     assert step["lignes"][:-1] == ([extra[lang == "en"]] if extra else []), step
                 assert (step["lignes"][0] in ("! Pas de lestage", "! No weights")) == (ours and code != "IE" and step["cat"] == "Statique"), step
                 assert step["cat"] == ("Statique" if "stat" in fr else "Autre" if fr in ("mannequin", "sauvetage") else "Dynamique"), step
-            page.click("text=Copier le texte" if lang == "fr" else "text=Copy the text")
+            action(page, "Copier le texte" if lang == "fr" else "Copy the text")
             text = page.input_value("#tx").replace("start every", "start").split("\n## ")[2:]
             timers = [next((l[2:] for l in block.split("\n") if l.startswith("> ")), None) for block in text]
             words = lambda t: t if lang == "fr" or t is None else t.replace("libre", "free").replace("départ", "starts")
@@ -4730,8 +4750,32 @@ def navigation():
             # During a session: no tab, and the back button changes neither the page nor the timer
             go_home(page)
             page.locator(".ligne button").first.click()
+            # The start button is in sight without scrolling, above the tabs, and hides nothing at the end of the page
+            box = lambda selector: page.locator(selector).bounding_box()
+            bottom = lambda selector: box(selector)["y"] + box(selector)["height"]
+            for layout in ("debutant", "onglets"):
+                page.evaluate("m => localStorage.setItem('bassin-menu', m)", layout)
+                page.reload()
+                page.locator(".ligne button").first.click()
+                for height in (700, 320):
+                    page.set_viewport_size({"width": 320, "height": height})
+                    page.evaluate("scrollTo(0, 0)")
+                    assert 0 < box("#depart button")["y"] and bottom("#pied") <= height + 1, (layout, height)
+                    assert layout == "debutant" or bottom("#depart button") <= box("#onglets")["y"] + 1
+                    page.evaluate("scrollTo(0, 1e6)")
+                    page.wait_for_timeout(100)
+                    assert bottom("#horaire > div:last-child") <= box("#pied")["y"], (layout, height)
+                    assert not wide()
+                page.set_viewport_size({"width": 320, "height": 700})
+            # The warning and the line under the title follow the times
+            page.evaluate("scrollTo(0, 0)")
+            page.fill("#pd", page.evaluate("new Date(Date.now() + 5 * 36e5).toTimeString().slice(0, 5)"))
+            assert bottom(".alerte:has-text('loin de l')") < box("#horaire")["y"]
+            assert page.input_value("#pd") in page.locator(".page > p").first.inner_text()
+            page.click("text=Caler le début sur maintenant")
+            assert not page.locator("text=loin de l'heure").count()
             page.click("text=Démarrer la séance")
-            assert not tabs()
+            assert not tabs() and not page.locator("#pied").count()
             page.click("text=Étape suivante")
             page.click("#go")
             running = page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).cours.k")
