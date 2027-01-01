@@ -10,6 +10,18 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 
 It runs without a server, so it does not show accounts, public sessions or earlier versions.
 
+## Screenshots
+
+Taken in English with the fictitious sessions of the demo.
+
+| Home page | A session | Breath-hold | Recovery |
+|---|---|---|---|
+| <img src="docs/screenshots/home.png" width="200" alt="Home page: today's session, with its times and its cycle"> | <img src="docs/screenshots/session.png" width="200" alt="Session page: the time slot, then each exercise with its times"> | <img src="docs/screenshots/breath-hold.png" width="200" alt="Poolside mode: blue timer during a breath-hold, with the safety instruction in red above it"> | <img src="docs/screenshots/recovery.png" width="200" alt="Poolside mode: green timer during a recovery, with the next breath-hold announced"> |
+
+The programme page of the printed sheet, which is followed by the safety page:
+
+<img src="docs/screenshots/printed-sheet.png" width="840" alt="Printed sheet in landscape: a table of the exercises with the safety advice, times and durations">
+
 ## Features
 
 - **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
