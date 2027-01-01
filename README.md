@@ -16,7 +16,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Training cycles**: group sessions towards a goal, and see how many are done and which one is next.
 - **Templates**: start from a provided session or exercise, or save your own. With accounts, the administrator can offer templates to everyone.
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session, and those of the session type on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels.
-- **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session.
+- **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session. Instructions and safety instructions have separate fields.
 - **Optional debrief**: note what was done, skipped, changed or replaced.
 - **Print and export**: PDF or Word, to bring a paper copy to the pool. The files are in landscape, named with the date and the title, and made on the phone, even offline. The exercises are kept on one page when possible, followed by a safety page with room for notes.
 - **Duplicate** an existing session to prepare the next one.

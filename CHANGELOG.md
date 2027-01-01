@@ -4,6 +4,17 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.6.3
+
+### Changed
+
+- When editing an exercise, instructions and safety instructions are typed in two separate fields. Typing `!` is no longer needed; if it is typed, the line still counts as a safety one. After a change, the safety lines come after the other ones; an exercise whose instructions are not changed keeps its order. (#39)
+- Pasted and copied texts still use `!` before a safety instruction. (#39)
+
+### Before updating
+
+- Back up the `data` folder. Stored data does not change.
+
 ## 1.6.2
 
 ### Added

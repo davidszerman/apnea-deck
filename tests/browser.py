@@ -2539,7 +2539,81 @@ Calm
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, running_timer, dark_display, voice, cycles, earlier_versions, export_import]
+def instructions():
+    """Instructions and safety instructions have their own fields, without a mark to type."""
+    url = "http://localhost:8790"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8790"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors)
+            page.goto(url)
+            paste(page, """# Fields | 12:00-13:00, dynamique
+## Swim | 10
+! Never alone
+4 x 25 m
+!Stay close
+Easy pace
+## Plain | 5
+Rest""")
+            lines = lambda i=0: page.evaluate("i => JSON.parse(localStorage.getItem('bassin-2')).seances.at(-1).ex[i].lignes", i)
+            edit = lambda name="Swim": page.locator(".carte", has_text=name).locator("text=Modifier").click()
+            save = lambda: page.click("button:text-is('Enregistrer')")
+            fields = lambda: (page.get_by_label("Consignes, une par ligne").input_value(), page.get_by_label("Consignes de sécurité, une par ligne").input_value())
+            original = ["! Never alone", "4 x 25 m", "!Stay close", "Easy pace"]
+            assert lines() == original
+
+            # Both kinds are split, and saving without a change keeps the lines and their order
+            edit()
+            assert fields() == ("4 x 25 m\nEasy pace", "Never alone\nStay close")
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/instructions.png")
+            save()
+            assert lines() == original
+
+            # A safety line needs no mark. Typed out of habit, the mark is understood in both fields, and never doubled
+            edit()
+            page.fill("#li", "4 x 50 m\n\n! Watch the diver\n!")
+            page.fill("#ls", "Never alone\n  ! Stay close \n\n!")
+            save()
+            assert lines() == ["4 x 50 m", "! Watch the diver", "! Never alone", "! Stay close"]
+            edit()
+            assert fields() == ("4 x 50 m", "Watch the diver\nNever alone\nStay close")
+            page.click("text=‹ Retour")
+            edit("Plain")
+            assert fields() == ("Rest", "")
+            page.fill("#ls", "Hold the edge")
+            save()
+            assert lines(1) == ["Rest", "! Hold the edge"]
+
+            # The pasted format does not change, and the timer shows the safety lines in red
+            page.click("text=Copier le texte")
+            assert "4 x 50 m\n! Watch the diver\n! Never alone\n! Stay close" in page.input_value("#tx")
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.select_option("#langue", "en")
+            page.locator(".ligne >> text=Edit").first.click()
+            page.locator(".carte", has_text="Swim").locator("text=Edit").click()
+            assert page.get_by_label("Instructions, one per line", exact=True).input_value() == "4 x 50 m"
+            assert page.get_by_label("Safety instructions, one per line").input_value() == "Watch the diver\nNever alone\nStay close"
+            page.click("text=‹ Back")
+            page.click("text=‹ Back")
+            page.select_option("#langue", "fr")
+            page.locator(".ligne >> text=Modifier").first.click()
+            launch(page)
+            assert page.locator(".corps li.s").all_inner_texts() == ["Watch the diver", "Never alone", "Stay close"]
+            assert page.locator(".corps li:not(.s)").first.inner_text() == "4 x 50 m"
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions]
 
 
 def main():
