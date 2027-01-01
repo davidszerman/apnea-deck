@@ -18,6 +18,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - “Manage accounts” shows the names and the creation date of each account, with a search and a filter by state. (#73)
 - The administrator can write to one, several or all of the people who agreed to it. The box is not ticked for existing accounts. Each person gets their own e-mail, and no copy is kept. (#73)
 - An administrator can name other administrators, with their password, and remove their rights, but never their own. (#73)
+- A preview of the next version, next to the public demo: it shows what is merged but not published yet, and says so. Its data and its offline copy are separate. The public demo still follows the published versions. (#75)
 
 ### Changed
 

@@ -204,14 +204,17 @@ python3 tests/browser.py   # needs Playwright
 
 Pushing a tag such as `v1.0.0` publishes the image to `ghcr.io`, then updates the [demo](#demo) on GitHub Pages.
 
+Each merge that changes the page also updates a [preview](https://davidszerman.github.io/apnea-deck/preview/) of the next version, next to the demo. It may contain errors: do not use it for a real session. Its data is separate from that of the demo.
+
 The demo is the page of the app, prepared by `demo/build.py`. To try it on your computer:
 
 ```sh
 python3 demo/build.py /tmp/demo/apnea-deck
+python3 demo/build.py /tmp/demo/apnea-deck/preview --preview   # the preview, in /apnea-deck/preview/
 python3 -m http.server 8001 --directory /tmp/demo   # then open http://localhost:8001/apnea-deck/
 ```
 
-To publish the demo of a fork, set the source to “GitHub Actions” in Settings, Pages. Forks with another name must also change the default path in `demo/build.py`.
+To publish the demo of a fork, set the source to “GitHub Actions” in Settings, Pages. Forks with another name must also change the default paths in `demo/build.py`.
 
 ## Developed with Claude
 
