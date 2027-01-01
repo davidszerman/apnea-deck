@@ -199,7 +199,7 @@ def shared():
             names = lambda: a.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
             a.goto(URL)
             a.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
-            for button, count in (("Tous", 32), ("Statique", 17), ("Dynamique", 23), ("Tous", 32)):
+            for button, count in (("Tous", 63), ("Statique", 31), ("Dynamique", 40), ("Tous", 63)):
                 if button == "Tous" and a.locator(".trois").count() == 0:
                     a.click("text=+ Exercice type")
                 else:
@@ -4115,7 +4115,7 @@ def cycle_of_session():
 
 
 def exam_tests():
-    """Tests of the FFESSM exams among the provided exercises, in both languages, on a phone that already has data."""
+    """Exam tests among the provided exercises, grouped by federation, in both languages, on a phone that already has data."""
     expected = [
         ("AEL", "statique 1:30", "static 1:30", "1 x 1:30 signal 0:15"), ("AEL", "25 m", "25 m", "1 x 25 m"),
         ("AP", "statique 2:00", "static 2:00", "1 x 2:00 signal 0:15"), ("AP", "50 m", "50 m", "1 x 50 m"),
@@ -4127,6 +4127,20 @@ def exam_tests():
         ("IE", "statique 1:00 puis 25 m en 30 s", "static 1:00 then 25 m in 30 s", "1 x 1:30 signal 0:15"),
         ("IE", "3 x 50 m, départ 1:45", "3 x 50 m, start every 1:45", "3 x 50 m départ 1:45"),
         ("IE", "400 m palmes", "400 m with fins", "libre"), ("IE", "mannequin", "mannequin", "libre"), ("IE", "sauvetage", "rescue", None)]
+    # Federation, level in French and English, static, then distances with and without fins. Values of issue 65
+    others = [
+        ("AIDA", "2", "2", "2:00", 40, 0), ("AIDA", "3", "3", "2:45", 55, 0), ("AIDA", "4", "4", "3:30", 70, 0),
+        ("PADI", "Freediver", "Freediver", "1:30", 25, 0), ("PADI", "Advanced", "Advanced", "2:30", 50, 0), ("PADI", "Master", "Master", "3:30", 70, 0),
+        ("CMAS", "Découverte", "Discovery", "1:00", 15, 0), ("CMAS", "1 étoile", "1 star", "1:30", 25, 0),
+        ("CMAS", "2 étoiles", "2 star", "2:30", 50, 0), ("CMAS", "3 étoiles", "3 star", "3:30", 75, 0),
+        ("Molchanovs", "1", "1", "1:30", 30, 0), ("Molchanovs", "2", "2", "2:30", 50, 35),
+        ("Molchanovs", "3", "3", "3:30", 75, 50), ("Molchanovs", "4", "4", "5:00", 100, 75)]
+    ffessm = len(expected)
+    for fed, fr, en, static, fins, none in others:
+        code = (f"{fed} {fr}", f"{fed} {en}")
+        expected += [(code, f"statique {static}", f"static {static}", f"1 x {static} signal 0:15"), (code, f"{fins} m", f"{fins} m", f"1 x {fins} m")]
+        expected += [(code, f"{none} m sans palmes", f"{none} m no fins", f"1 x {none} m")] if none else []
+    assert len(expected) - ffessm == 31
     with sync_playwright() as p:
         browser = p.chromium.launch(args=["--no-proxy-server"])
         errors = []
@@ -4139,35 +4153,66 @@ def exam_tests():
             page.goto(url)
             page.evaluate("([d, l]) => { localStorage.setItem('bassin-2', JSON.stringify({ ...d, lang: l })); localStorage.setItem('bassin-communs', JSON.stringify({ hidden: ['type-7'] })) }", [seed, lang])
             page.reload()
-            title = lambda code, fr, en: f"Examen {code} : {fr}" if lang == "fr" else f"{code} exam: {en}"
+            title = lambda code, fr, en: f"Examen {code if isinstance(code, str) else code[0]} : {fr}" if lang == "fr" else f"{code if isinstance(code, str) else code[1]} exam: {en}"
+            folded = lambda: page.locator("details.fed > summary").all_inner_texts()
+            lines = lambda *counts: [(f"Épreuves {f} ({n})" if lang == "fr" else f"{f} tests ({n})") for f, n in zip(("FFESSM", "AIDA", "PADI", "CMAS", "Molchanovs"), counts)]
             paste_button, add, library = (("Coller un texte", "Ajouter", "+ Exercice type") if lang == "fr" else ("Paste a text", "Add", "+ Saved exercise"))
             page.click(f"text={paste_button}")
             page.fill("#imp", "# Exam | 12:00-15:00, " + ("dynamique" if lang == "fr" else "dynamic") + "\n## First | 5")
             page.click(f"button:text-is('{add}')")
             for code, fr, en, _ in expected:
                 page.click(f"text={library}")
+                assert folded() == lines(16, 6, 6, 8, 11) and page.locator("details.fed[open]").count() == 0, folded()
                 names = page.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
-                assert "My exercise" in names and ("Canards" if lang == "fr" else "Duck dives") not in names and len(names) == 32, names
-                page.locator(".pile > button").nth(names.index(title(code, fr, en))).click()
+                assert "My exercise" in names and ("Canards" if lang == "fr" else "Duck dives") not in names and len(names) == 63, names
+                button = page.locator(".pile > button").nth(names.index(title(code, fr, en)))
+                assert not button.is_visible()
+                button.locator("xpath=ancestor::details/summary").click()
+                button.click()
             data = page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
             assert data["biblio"] == [mine], "Personal exercises do not change"
             steps = data["seances"][-1]["ex"][1:]
             year = {"fr": ("juillet", "février"), "en": ("July", "February")}[lang]
             for step, (code, fr, en, timer) in zip(steps, expected, strict=True):
                 assert step["nom"] == title(code, fr, en)
-                assert year[code == "IE"] + " 2026" in step["lignes"][-1], step
-                assert (step["lignes"][0] in ("! Pas de lestage", "! No weights")) == (code != "IE" and step["cat"] == "Statique"), step
+                ours = isinstance(code, str)
+                if ours:
+                    assert year[code == "IE"] + " 2026" in step["lignes"][-1], step
+                else:
+                    fed = code[0].split()[0]
+                    assert step["lignes"][-1] == (f"Valeur publiée par {'la CMAS' if fed == 'CMAS' else fed}, lue en janvier 2027. Le document officiel en vigueur fait foi." if lang == "fr" else f"Value published by {fed}, read in January 2027. The official document in force prevails."), step
+                    extra = {"PADI Freediver": ("Même valeur pour Basic Freediver", "Same value for Basic Freediver"),
+                             "PADI Advanced": ("Moins de 18 ans : " + ("2:00" if "stat" in fr else "40 m"), "Under 18: " + ("2:00" if "stat" in fr else "40 m"))}.get(code[0])
+                    if fed == "Molchanovs" and "stat" not in fr and "sans" not in fr:
+                        extra = ("Avec deux palmes", "With bifins")
+                    assert step["lignes"][:-1] == ([extra[lang == "en"]] if extra else []), step
+                assert (step["lignes"][0] in ("! Pas de lestage", "! No weights")) == (ours and code != "IE" and step["cat"] == "Statique"), step
+                assert step["cat"] == ("Statique" if "stat" in fr else "Autre" if fr in ("mannequin", "sauvetage") else "Dynamique"), step
             page.click("text=Copier le texte" if lang == "fr" else "text=Copy the text")
             text = page.input_value("#tx").replace("start every", "start").split("\n## ")[2:]
             timers = [next((l[2:] for l in block.split("\n") if l.startswith("> ")), None) for block in text]
             words = lambda t: t if lang == "fr" or t is None else t.replace("libre", "free").replace("départ", "starts")
             assert timers == [words(e[3]) for e in expected], timers
+            # Library: numbers follow the filters, and a line stays open after looking at an exercise
+            page.goto(url)
+            page.click("text=Voir et définir mes exercices" if lang == "fr" else "text=View and edit my exercises")
+            page.click("button:text-is('" + ("Statique" if lang == "fr" else "Static") + "')")
+            assert folded() == lines(7, 3, 3, 4, 4), folded()
+            page.click("button:text-is('" + ("Dynamique" if lang == "fr" else "Dynamic") + "')")
+            assert folded() == lines(12, 3, 3, 4, 7), folded()
+            page.locator("details.fed > summary", has_text="AIDA").click()
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + f"/federations-{lang}.png", full_page=True)
+            page.click("text=Examen AIDA 3 : 55 m" if lang == "fr" else "text=AIDA 3 exam: 55 m")
+            page.click("text=‹ Retour" if lang == "fr" else "text=‹ Back")
+            assert page.locator("details.fed[open] > summary").all_inner_texts() == lines(0, 3)[1:]
 
         # The timer of the 400 m counts up, and its time stays on screen once stopped
         page = local_page(browser, errors, clock=True)
         page.goto(url)
         paste(page, "# Swim | 12:00-13:00, dynamique\n## First | 5")
         page.click("text=+ Exercice type")
+        page.click("text=Épreuves FFESSM (16)")
         page.click("text=Examen IE : 400 m palmes")
         launch(page)
         page.click("text=Étape suivante")

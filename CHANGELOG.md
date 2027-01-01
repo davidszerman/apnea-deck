@@ -4,8 +4,13 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- The pool tests of AIDA, PADI, CMAS and Molchanovs are among the provided exercises: static, dynamic and no fins, one exercise per test. Each one recalls that the official document in force prevails. They appear in existing installations without an import, and saved data does not change. (#65)
+
 ### Changed
 
+- In the exercise library, the exam tests, including those of the FFESSM, are under one folded line per federation at the end of “Shared”: “Épreuves AIDA (6)”, “AIDA tests (6)”. (#65)
 - The display is “Automatic” by default: light or dark, like the phone. A phone where “Light” or “Dark” was chosen keeps it. The demo also goes back to “Automatic” when it is reset.
 
 ## 1.6.5
