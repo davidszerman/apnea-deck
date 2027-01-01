@@ -33,6 +33,7 @@ The database gets one more table and three more columns at startup. Nothing alre
 
 ### Documentation
 
+- The README explains how to copy the database without losing the latest changes.
 - The README shows screenshots of the home page, a session, the poolside timers and the printed sheet, with the fictitious sessions of the demo.
 
 ## 1.6.6

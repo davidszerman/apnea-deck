@@ -89,6 +89,12 @@ To use it on a phone, publish it behind a reverse proxy with HTTPS: browsers onl
 
 Everything is stored in `data/apnea-deck.db`. Include this folder in your backups.
 
+Do not copy only `apnea-deck.db` while the app is running: the latest changes may still be in the `apnea-deck.db-wal` file next to it, and would be lost. Use a backup tool that knows SQLite, such as the `.backup` command of `sqlite3`, or stop the app during the copy:
+
+```sh
+docker compose stop apnea-deck && cp -a data data-backup-$(date +%F-%H%M) ; docker compose start apnea-deck
+```
+
 ## Settings
 
 Every setting is optional. [`.env.example`](.env.example) lists them all with example values:
