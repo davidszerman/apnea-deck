@@ -6,8 +6,20 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 **Before updating: back up the `data` folder.** The durations already saved are converted, as explained below.
 
+### Added
+
+- “Edit this text” under the goals of the levels, in each session and personal template. The text can be changed or emptied, 200 characters at most. It follows copies, templates and public sessions, and is used on screen and on the printed sheet (print, PDF and Word). (#55)
+- With accounts, the administrator sets the default text in “Goals by level”, in French and English. Sessions where it was not changed follow it. (#55)
+- “Beeps before the end of the timer” in each session: 3 seconds as before, or one more beep at 5 or 10 seconds, then 3, 2, 1. Templates, copies, public sessions and exports keep it. (#51)
+- In a step without a timer, the time left is as large as a timer, above the instructions, in seconds during the last minute. After the planned time, it shows the time exceeded, on yellow. It never beeps. (#51)
+- A session opened from the home page or from a cycle can be saved as a template or duplicated without going through “Edit”. These buttons are at the top, with “Print, PDF or Word”, which was below the exercises.
+- “Incident” is now kept for the debrief: its time and the exercise in progress, at the top, with “Remove” in case of a mistake. It is also in the copied text and in the export, and never in a public session. “Finish without a debrief” and “Discard” warn that it will be lost. The incident screen does not change. An earlier version ignores this line. (#53)
+- The page of a session shows its cycle, its place in it and the goal of the cycle. Tapping the line opens the cycle. The name and the place are also on the printed sheet, the PDF and the Word file, unless “Show the cycle” is unchecked. The cycle of a public session stays private. (#57)
+
 ### Changed
 
+- Safety: “Never hyperventilate, never without supervision.” under the goals is no longer fixed, since it is part of this text. A reminder says so when editing it. The safety page of the printed sheet always keeps “Never hyperventilate, never hold your breath without supervision.” and the alert line. The provided text does not change. (#55)
+- During a session, the timer is blue for a breath-hold and green for a recovery, with the word in larger type. A yellow frame marks the last 10 seconds, instead of a yellow background that hid the difference. The colour stays neutral when the timer counts down to the next start, because someone may still be swimming. No safety message changes. (#51)
 - The setup time counts in every exercise, with or without a timer, and so in the total, the times, the printed sheet and the early or late indicator. The duration you enter is the exercise alone, and the app adds the setup: “12 min (exercise 10, setup 2)”. The types “Other” and “Recovery” have none. Each exercise can have its own value. In texts: `## Name | 10 | mise en place 5` or `## Name | 10 | setup 5`. (#49)
 - Sessions not done yet, personal templates and saved exercises are converted once. If the duration already covered the estimate and its setup, the setup is taken out of it (22 minutes become 20 + 2). Otherwise it is added (10 minutes become 10 + 2), so some sessions become longer. Sessions already done, debriefs and a session in progress do not change. The server receives a converted item the next time it is edited. (#49)
 - The provided templates are adjusted in the same way, and still fit their 90 minutes. (#49)
@@ -16,6 +28,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ### Fixed
 
+- A public session with a level disappeared from the home page when the app was opened again. (#55)
 - The “Light” display stays light on an Android phone in dark mode: the browser no longer darkens the page by itself.
 
 ## 1.6.4
