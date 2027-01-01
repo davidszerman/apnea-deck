@@ -314,7 +314,7 @@ def shared():
             a.fill("#ti", "From a template")
             action(a, "Enregistrer comme modèle")
             a.wait_for_selector("h2:text-is('Modifier le modèle')")
-            assert a.locator("#en").count() == 0 and a.locator("text=Proposer à tous").count() == 0
+            assert a.locator("#en").count() == 0 and a.locator("text=Mettre dans les communs").count() == 0
             a.fill("#ti", "My template")
             sent(a)
             assert [("enc" in m, m["titre"]) for m in stored()["modeles"]] == [(False, "My template")]
@@ -949,7 +949,7 @@ def accounts():
             home(bob)
             edit_row(bob.locator(".ligne", has_text="Bob's session"))
             action(bob, "Enregistrer comme modèle")
-            assert bob.locator("text=Proposer à tous").count() == 0
+            assert bob.locator("text=Mettre dans les communs").count() == 0
             bob.fill("#ti", "Bob's template")
             sent(bob)
             home(david)
@@ -959,23 +959,57 @@ def accounts():
             david.click("text=Masquer pour tous")
             david.click("button:text-is('Sûr ?')")
             david.wait_for_selector("text=masqué")
+            # A new one, from the library: with the introduction, and not a session
+            before = david.evaluate("JSON.parse(localStorage.getItem('bassin-2')).seances.length")
+            david.click("text=+ Nouvelle séance modèle")
+            david.click("button:text-is('Apnée statique')")
+            david.wait_for_selector("text=Modifier le modèle")
+            david.fill("#ti", "From the library")
+            new = david.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            assert len(new["seances"]) == before and new["modeles"][-1]["titre"] == "From the library" and new["modeles"][-1]["disc"] == "statique"
+            assert any("hyperventilation" in line for line in new["modeles"][-1]["ex"][0]["lignes"])
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=f"{os.environ['SHOTS']}/template.png", full_page=True)
+            step_back(david)
+            david.wait_for_selector("button:has-text('From the library')")
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=f"{os.environ['SHOTS']}/templates.png", full_page=True)
             david.click("text=Relaxation et statique")
             david.click("text=Copier dans les miens")
             david.fill("#ti", "David's template")
-            david.click("text=Proposer à tous")
+            david.click("text=Mettre dans les communs")
             david.click("text=Visible par tous, sûr ?")
-            david.wait_for_selector("text=Ce modèle est proposé à tous.")
+            david.wait_for_selector("text=Ce modèle est dans « Communs »")
             sent(david)
             home(david)
             open_library(david)
             david.click("text=Canards")
             david.click("text=Copier dans les miens")
             david.fill("#nm", "David's exercise")
-            david.click("text=Proposer à tous")
+            david.click("text=Mettre dans les communs")
             david.click("text=Visible par tous, sûr ?")
+            david.wait_for_selector("text=déplacé dans « Communs »")
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=f"{os.environ['SHOTS']}/common.png")
             david.select_option("#po", "statique")
             david.click("button:text-is('Enregistrer')")
-            david.wait_for_selector("text=proposé à tous")
+            # Listed with the shared ones, and still theirs to change; the other way round too
+            section = lambda: david.evaluate("""() => { let t = ""; for (const x of document.querySelectorAll("#app h2, #app button")) { if (x.tagName === "H2") t = x.textContent; else if (x.textContent.includes("David's exercise")) return t } }""")
+            david.wait_for_selector("text=ajouté par vous")
+            assert section() == "Communs"
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=f"{os.environ['SHOTS']}/common-list.png", full_page=True)
+            david.click("text=David's exercise")
+            david.click("text=Retirer des communs")
+            david.wait_for_selector("text=Remis dans « Les miens »")
+            step_back(david)
+            assert section() == "Les miens"
+            david.click("text=David's exercise")
+            david.click("text=Mettre dans les communs")
+            david.click("text=Visible par tous, sûr ?")
+            david.wait_for_selector("text=déplacé dans « Communs »")
+            step_back(david)
+            assert section() == "Communs"
             sent(david)
             context, visitor = phone()
             home(visitor)
@@ -5059,7 +5093,8 @@ def sharing():
             alice.click("#live button:text-is('Sûr ?')")
             assert not alice.locator("#maj").count()
             alice.click("text=Enregistrer le bilan")
-            alice.click("text=Recharger")
+            with alice.expect_navigation():  # Reading the page while it reloads would fail
+                alice.click("text=Recharger")
             until(alice, "document.documentElement.dataset.version === '1.1.0'")
             ready(alice, url)
             assert not alice.locator("#maj").count() and "Bilans (1)" in alice.inner_text("#app")
