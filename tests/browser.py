@@ -959,6 +959,21 @@ def accounts():
             david.click("text=Masquer pour tous")
             david.click("button:text-is('Sûr ?')")
             david.wait_for_selector("text=masqué")
+            # A new one, from the library: with the introduction, and not a session
+            before = david.evaluate("JSON.parse(localStorage.getItem('bassin-2')).seances.length")
+            david.click("text=+ Nouvelle séance modèle")
+            david.click("button:text-is('Apnée statique')")
+            david.wait_for_selector("text=Modifier le modèle")
+            david.fill("#ti", "From the library")
+            new = david.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            assert len(new["seances"]) == before and new["modeles"][-1]["titre"] == "From the library" and new["modeles"][-1]["disc"] == "statique"
+            assert any("hyperventilation" in line for line in new["modeles"][-1]["ex"][0]["lignes"])
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=f"{os.environ['SHOTS']}/template.png", full_page=True)
+            step_back(david)
+            david.wait_for_selector("button:has-text('From the library')")
+            if os.environ.get("SHOTS"):
+                david.screenshot(path=f"{os.environ['SHOTS']}/templates.png", full_page=True)
             david.click("text=Relaxation et statique")
             david.click("text=Copier dans les miens")
             david.fill("#ti", "David's template")

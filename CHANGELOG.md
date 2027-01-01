@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- “+ New session template” in the library, like “+ New saved exercise”. It starts with the introduction and its safety instructions.
+
 ### Changed
 
 - “Manage accounts” is now in the settings, under “Administration”, with the other pages of the administrator, instead of “My account”.
