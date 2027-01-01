@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.6.4
+
 ### Added
 
 - In dynamic, a sentence says that the beep is only for the first diver, and when the others start. It is shown in the exercise form and under the timer. The safety reminders do not change. (#43)
@@ -13,6 +15,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Changed
 
 - In dynamic, the voice says “First diver, set 3” instead of “Start 3”. (#43)
+
+### Before updating
+
+- Back up the `data` folder. Existing sessions do not change. An earlier version ignores the time to get ready.
 
 ## 1.6.3
 
