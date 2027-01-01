@@ -868,7 +868,9 @@ def accounts():
             other.wait_for_selector("text=Changed offline")
 
             open_account(david, "david")
-            david.click("text=Gérer les comptes")
+            assert not david.locator("text=Gérer les comptes").count(), "With the other pages of the administrator"
+            step_back(david)
+            open_admin(david, "Gérer les comptes")
             david.click("text=Lien de mot de passe")
             assert "/#code=" in david.input_value("#tx")
             assert david.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
@@ -1073,15 +1075,14 @@ def mails():
             david.goto(f"{url}/#code={code}")
             david.fill("#mdp-password", "david's password")
             david.click("text=Enregistrer")
-            open_account(david, "david")
-            david.click("text=Gérer les comptes")
+            open_admin(david, "Gérer les comptes")
             david.click("text=Envoyer un e-mail d'essai")
             david.wait_for_selector("text=Ajoutez et confirmez d'abord votre adresse")
             step_back(david)
-            david.click("button:text-is('Adresse e-mail')")
+            open_account(david, "david")
             david.fill("#mel", "david@example.org")
-            david.fill("#mdp-current", "david's password")
-            david.click("button[type=submit]")
+            david.fill("#mdp-mail", "david's password")
+            david.click("#adresse button[type=submit]")
             david.wait_for_selector("text=ouvrez le lien envoyé à david@example.org")
             shot(david, "address")
             assert "example.org" not in david.evaluate("JSON.stringify(localStorage)"), "Not kept on the phone"
@@ -1115,8 +1116,7 @@ def mails():
             phone_without.wait_for_selector("text=Compte créé.")
             mail.next()
             ready(david, url)
-            open_account(david, "david")
-            david.click("text=Gérer les comptes")
+            open_admin(david, "Gérer les comptes")
             david.locator(".carte", has_text="eve").locator("text=Activer").click()
             david.wait_for_selector("text=prévenez la personne vous-même")
             david.locator(".carte", has_text="bob@example.org").locator("text=Activer").click()
@@ -1141,17 +1141,15 @@ def mails():
             bob.click("button[type=submit]")
             bob.wait_for_selector("text=Without an account", state="detached")
             open_account(bob, "bob")
-            bob.click("text=First and last name")
             bob.fill("#first", "Zoé")
             bob.fill("#last", "Exemple")
-            bob.click("text=Save")
-            bob.wait_for_selector("text=Saved.")
+            bob.click("#noms button")
+            bob.wait_for_selector("#noms >> text=Saved.")
             shot(bob, "names")
-            step_back(bob)
-            bob.click("button:text-is('E-mail address')")
+            assert bob.input_value("#mel") == "bob@example.org", "Ready to be changed"
             assert not bob.is_checked("text=Receive messages from the administrator")
             bob.click("text=Receive messages from the administrator")
-            bob.wait_for_selector("text=Saved.")
+            bob.wait_for_selector("#adresse >> text=Saved.")
             shot(bob, "messages-choice")
             assert "Exemple" not in bob.evaluate("JSON.stringify(localStorage)")
 
@@ -1199,8 +1197,7 @@ def mails():
             david.click("button[type=submit]")
             david.wait_for_selector(".carte:has-text('bob') >> text=Administrateur")
             ready(bob, url)
-            open_account(bob, "bob")
-            bob.click("text=Manage accounts")
+            open_admin(bob, "Manage accounts")
             bob.wait_for_selector(".carte:has-text('david') >> text=Remove administrator rights")
             assert bob.locator(".carte", has_text="bob@example.org").locator("button").count() == 0, "Nothing on oneself"
             row.locator("text=Retirer les droits").click()
@@ -1222,7 +1219,6 @@ def mails():
             bob.fill("#mdp-password", "bob's new password")
             bob.click("text=Save")
             open_account(bob, "bob")
-            bob.click("button:text-is('E-mail address')")
             bob.wait_for_selector(".mel:text-is('bob@example.org')")
             bob.click("text=Delete my address")
             bob.click("button:text-is('Sure?')")
@@ -1270,8 +1266,7 @@ def identity_provider():
 
             def manage(page):
                 ready(page, url)
-                open_account(page, "david")
-                page.click("text=Gérer les comptes")
+                open_admin(page, "Gérer les comptes")
 
             # The administrator signs in with a password, then links the account
             code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
@@ -1362,6 +1357,7 @@ def identity_provider():
             visitor.click("text=Continuer avec Authentik")
             visitor.wait_for_selector("text=La connexion avec Authentik n'a pas abouti. Réessayez, ou utilisez votre mot de passe.")
             step_back(david)
+            open_account(david, "david")
             david.click("text=Ne plus relier à Authentik")
             david.click("button:text-is('Sûr ?')")
             david.wait_for_selector("button:text-is('Relier à Authentik')")
