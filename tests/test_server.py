@@ -1,6 +1,7 @@
 """Server tests. Run with: python -m unittest discover tests"""
 import json
 import os
+import re
 import socket
 import sqlite3
 import subprocess
@@ -64,6 +65,21 @@ class ServerCase(unittest.TestCase):
 
 
 class ServerTest(ServerCase):
+    def test_version_of_the_page(self):
+        def read():
+            page = self.request("GET", "/")[1].decode()
+            return re.search('<html lang="fr" data-page="([0-9a-f]{16})" data-version="([^"]*)">', page).groups()
+        first = read()
+        self.assertEqual(first[1], "")
+        self.assertEqual(json.loads(self.request("GET", "/api")[1])["page"], first[0])
+        self.restart(APNEA_DECK_VERSION='1.7.0"><script>')
+        second = read()
+        self.assertEqual(second[1], "1.7.0script")
+        self.assertNotEqual(first[0], second[0])
+        self.restart(APNEA_DECK_ACCOUNTS="1")
+        status, body = self.request("GET", "/api")
+        self.assertEqual((status, json.loads(body)["page"]), (401, first[0]))
+
     def test_files(self):
         for path in ("/", "/sw.js", "/manifest.webmanifest", "/icon.svg"):
             self.assertEqual(self.request("GET", path)[0], 200, path)
@@ -215,6 +231,32 @@ class AccountsTest(ServerCase):
         self.assertEqual(self.get("", "/api/public"), [])
         self.restart()
         self.assertEqual(self.request("GET", "/api/public")[0], 404)
+
+    def test_link_to_a_public_session(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        shared, path = {"id": "a", "titre": "Shared", "public": True}, "/api/public/bob/a"
+        self.put(bob, {**shared, "date": "2030-01-08", "nageurs": 8, "repris": ["x/y"]})
+        for cookie in ("", bob, david):
+            self.assertEqual(self.get(cookie, path), {"by": "bob", "session": shared})
+        missing = self.request("GET", "/api/public/bob/none")
+        self.assertEqual(missing[0], 404)
+        order = {"name": "bob", "id": "a", "hidden": True}
+        self.post("hide", order, david)
+        self.assertEqual(self.request("GET", path), missing, "Hidden")
+        self.post("hide", {**order, "hidden": False}, david)
+        self.assertEqual(self.get("", path)["by"], "bob")
+        self.put(bob, {"id": "a", "titre": "Private"})
+        self.assertEqual(self.request("GET", path), missing, "Private")
+        self.put(bob, shared)
+        self.put(bob, {"id": "a"}, method="DELETE")
+        self.assertEqual(self.request("GET", path), missing, "Deleted")
+        self.put(bob, shared)
+        self.assertEqual(self.get("", path)["by"], "bob")
+        self.assertEqual(self.post("deactivate", {"name": "bob"}, david)[0], 200)
+        self.assertEqual(self.request("GET", path), missing, "Deactivated account")
+        self.restart()
+        self.assertEqual(self.request("GET", path)[0], 404)
 
     def test_administrator_hides_a_public_session(self):
         david = self.admin()
