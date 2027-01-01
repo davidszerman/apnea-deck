@@ -16,7 +16,8 @@ It runs without a server, so it does not show accounts, public sessions or earli
 - **Schedule and history**: give a session an optional date, see what is coming up and what has been done. A finished session is marked as done.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
-- **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. A setup time is added. For planning only, never a start signal.
+- **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. For planning only, never a start signal.
+- **Setup time**: added to the duration of every exercise, 2 minutes by default, and counted in the total, the times and the printed sheet. Introductions, conclusions and recoveries have none, and each exercise can have its own value. The session page shows in yellow when less than 10 minutes of the time slot are left, and in red when the exercises do not fit.
 - **Beeps and getting ready**: in dynamic, a reminder says that the beep is only for the first diver of each set. Each exercise can leave some time to get ready before the first start.
 - **Readable in the water**: blue for a breath-hold, green for a recovery, a yellow frame for the last 10 seconds. The colour stays neutral when the timer counts down to the next start. Without a timer, the time left in the step is shown in large type.
 - **Earlier beep**: three short beeps end each countdown. Each session can add one 5 or 10 seconds before the end.

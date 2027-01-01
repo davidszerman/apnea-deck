@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+**Before updating: back up the `data` folder.** The durations already saved are converted, as explained below.
+
 ### Added
 
 - “Beeps before the end of the timer” in each session: 3 seconds as before, or one more beep at 5 or 10 seconds, then 3, 2, 1. Templates, copies, public sessions and exports keep it. (#51)
@@ -12,6 +14,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Changed
 
 - During a session, the timer is blue for a breath-hold and green for a recovery, with the word in larger type. A yellow frame marks the last 10 seconds, instead of a yellow background that hid the difference. The colour stays neutral when the timer counts down to the next start, because someone may still be swimming. No safety message changes. (#51)
+- The setup time counts in every exercise, with or without a timer, and so in the total, the times, the printed sheet and the early or late indicator. The duration you enter is the exercise alone, and the app adds the setup: “12 min (exercise 10, setup 2)”. The types “Other” and “Recovery” have none. Each exercise can have its own value. In texts: `## Name | 10 | mise en place 5` or `## Name | 10 | setup 5`. (#49)
+- Sessions not done yet, personal templates and saved exercises are converted once. If the duration already covered the estimate and its setup, the setup is taken out of it (22 minutes become 20 + 2). Otherwise it is added (10 minutes become 10 + 2), so some sessions become longer. Sessions already done, debriefs and a session in progress do not change. The server receives a converted item the next time it is edited. (#49)
+- The provided templates are adjusted in the same way, and still fit their 90 minutes. (#49)
+- The line that compares the time slot with the exercises is in a frame: yellow when less than 10 minutes are left, red when the exercises are longer than the session.
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.
 
 ## 1.6.4
