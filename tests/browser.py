@@ -488,11 +488,11 @@ def shared():
             assert order.count() == 1 and advice.count() == 0
             page.click("#go")
             wait(4.3)
-            assert shows() == ("Apnée, 25 m · 1 sur 4\nProchain départ dans", "0:06", "Ensuite : départ 2, 50 m", "Pause"), shows()
+            assert shows() == ("Apnée, 25 m\n1 sur 4\nProchain départ dans", "0:06", "Ensuite : départ 2, 50 m", "Pause"), shows()
             wait(7)
-            assert shows()[:2] == ("Apnée, 50 m · 2 sur 4\nProchain départ dans", "0:19"), shows()
+            assert shows()[:2] == ("Apnée, 50 m\n2 sur 4\nProchain départ dans", "0:19"), shows()
             wait(20)
-            assert shows()[:2] == ("Apnée, 50 m · 3 sur 4\nProchain départ dans", "0:29"), "Each interval has its own duration"
+            assert shows()[:2] == ("Apnée, 50 m\n3 sur 4\nProchain départ dans", "0:29"), "Each interval has its own duration"
             page.click("#go")
             wait(60)
             assert shows()[1] == "0:29", "Paused"
@@ -500,7 +500,7 @@ def shared():
             if os.environ.get("SHOTS"):
                 page.screenshot(path=os.environ["SHOTS"] + "/fixed.png")
             wait(34)
-            assert shows() == ("Apnée, 75 m · 4 sur 4", "0:05", "Dernière phase", "Arrêter"), shows()
+            assert shows() == ("Apnée, 75 m\n4 sur 4", "0:05", "Dernière phase", "Arrêter"), shows()
             page.click("#go")
             assert shows()[0] == "Séries terminées"
             following()
@@ -510,17 +510,17 @@ def shared():
             page.click("#go")
             assert "1 sur 3" in shows()[0], "A double tap does not skip a breath-hold"
             wait(600.3)
-            assert shows() == ("Apnée, 25 m · 1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
+            assert shows() == ("Apnée, 25 m\n1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
             page.click("#saut")
             wait(60)
             assert shows()[1] == "10:00" and shows()[3] == "Démarrer", "Paused"
             page.click("#go")
             page.click("#go")
             wait(3.3)
-            assert shows() == ("Apnée, 25 m · 2 sur 3", "0:03", "1 inspiration, puis départ", "Départ"), shows()
+            assert shows() == ("Apnée, 25 m\n2 sur 3", "0:03", "1 inspiration, puis départ", "Départ"), shows()
             page.click("#go")
             wait(3.3)
-            assert shows() == ("Apnée, 25 m · 3 sur 3", "0:03", "Dernière phase", "Arrêter"), shows()
+            assert shows() == ("Apnée, 25 m\n3 sur 3", "0:03", "Dernière phase", "Arrêter"), shows()
             page.click("text=Incident")
             page.click("text=Fermer")
             wait(30)
@@ -530,15 +530,15 @@ def shared():
             assert order.count() == 0 and advice.count() == 1
             page.click("#go")
             wait(2.3)
-            assert shows() == ("Apnée · 1 sur 3", "0:08", "Ensuite : récupération, 6 inspirations", "Pause"), shows()
+            assert shows() == ("Apnée\n1 sur 3", "0:08", "Ensuite : récupération, 6 inspirations", "Pause"), shows()
             wait(608)
-            assert shows() == ("Récupération · 1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
+            assert shows() == ("Récupération\n1 sur 3", "10:00", "6 inspirations, puis départ", "Départ"), "Nothing starts without a tap"
             assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             if os.environ.get("SHOTS"):
                 page.screenshot(path=os.environ["SHOTS"] + "/breaths.png")
             page.click("#go")
             wait(12.3)
-            assert shows()[:3] == ("Récupération · 2 sur 3", "0:02", "5 inspirations, puis départ"), shows()
+            assert shows()[:3] == ("Récupération\n2 sur 3", "0:02", "5 inspirations, puis départ"), shows()
             page.click("#go")
             wait(11)
             assert shows()[0] == "Séries terminées"
@@ -547,7 +547,7 @@ def shared():
             page.click("text=Fin")
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
-            page.click("button:text-is('Confirmer')")
+            page.click("text=Incident non gardé, sûr ?")
             page.select_option("#langue", "en")
             page.click("text=Paste a text")
             for bad in ("2 x 0 m starts 1:00", "2 x 501 m starts 1:00", "2 x 25 m", "2 x 25 m breaths 11", "2 x 25 m breaths 0", "2 x 1:00 breaths", "2 x 1:00 breaths 6 buddies", "2 x 25 m starts abc"):
@@ -766,6 +766,7 @@ def accounts():
             visitor.click("text=Bob's session")
             assert visitor.locator("text=Dupliquer dans mon compte").count() == 0
             visitor.click("text=Lancer cette séance")
+            assert visitor.locator("#actions button").all_inner_texts() == ["Imprimer, PDF ou Word"], "Not their session: no template nor copy from here"
             visitor.click("text=Démarrer la séance")
             visitor.wait_for_selector("#live")
             bob.evaluate("""async () => {
@@ -1177,7 +1178,7 @@ def estimates():
             page.route("**/api**", lambda route: route.abort())
             page.goto(url)
             source = """# Estimates | 12:00-13:00, dynamique, 8 participants, 1 ligne d'eau, 25 m en 0:25, encadrant : Test
-## Sign | 11
+## Sign | 9
 > 1 x 50 m
 ## Gap | 6
 > 1 x 50 m écart 0:30
@@ -1254,7 +1255,7 @@ def estimates():
             assert page.locator("#pr").count() == 1
             page.select_option("#di", "dynamique")
             card("Gap").locator("text=Utiliser cette durée").click()
-            assert session()["ex"][1]["min"] == 5, "2 min 34 and 2 min of setup, rounded up"
+            assert session()["ex"][1]["min"] == 3, "2 min 34, rounded up: the setup is not part of it"
             page.click("text=Dupliquer")
             assert session()["nageurs"] == 8
             page.fill("#np", "")
@@ -1269,11 +1270,11 @@ def estimates():
             page.click("text=‹ Retour")
             page.fill("#np", "16")
             edit("Sign")
-            assert page.input_value("#su") == "ok" and "Durée estimée : 11:42" in form(), form()
+            assert page.input_value("#su") == "ok" and "Durée estimée : 9:42" in form(), form()
             page.select_option("#su", "ecart")
-            assert "Durée estimée : 6:34" in form(), form()
+            assert "Durée estimée : 4:34" in form(), form()
             page.click("[aria-label='Ajouter 5 secondes : Avec un écart de']")
-            assert "Durée estimée : 7:09" in form()
+            assert "Durée estimée : 5:09" in form()
             page.fill("[aria-label='Avec un écart de'] input", "x")
             assert "Durée estimée" not in form()
             page.click("button:text-is('Enregistrer')")
@@ -1284,11 +1285,11 @@ def estimates():
             if os.environ.get("SHOTS"):
                 page.screenshot(path=os.environ["SHOTS"] + "/estimate-form.png", full_page=True)
             page.click("text=Utiliser cette durée")
-            assert page.input_value("#mi") == "8" and "Plus long" not in form()
+            assert page.input_value("#mi") == "6" and "Plus long" not in form()
             assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             page.click("button:text-is('Enregistrer')")
             assert session()["ex"][0]["ch"] == {"t": "distances", "n": 1, "dists": [50], "inter": [], "ecart": 35}
-            assert session()["ex"][0]["min"] == 8
+            assert session()["ex"][0]["min"] == 6
             edit("Sign")
             page.select_option("#su", "ok")
             page.click("button:text-is('Enregistrer')")
@@ -1327,7 +1328,7 @@ def estimates():
             page.fill("#imp", english)
             page.click("button:text-is('Add')")
             assert (session()["note"], session()["nageurs"], session()["couloirs"], session()["t25"], session()["prep"]) == ("a note", 6, 2, 30, 3)
-            assert "Estimated duration: 7:04" in page.inner_text("#app"), page.inner_text("#app")
+            assert "Estimated duration: 4:04" in page.inner_text("#app"), page.inner_text("#app")
             page.click("text=Copy the text")
             assert page.input_value("#tx") == english
             page.click("text=‹ Back")
@@ -2291,6 +2292,144 @@ CONTRAST = """() => {
         .map(e => { const a = light(rgb(getComputedStyle(e).color)), b = light(under(e)); return [(Math.max(a, b) + .05) / (Math.min(a, b) + .05), e.tagName + "." + e.className + "#" + e.id + " " + e.textContent.slice(0, 40)] }).filter(([c]) => c < 7) }"""
 
 
+def incidents():
+    url = "http://localhost:8783"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8783"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True)
+            # No network at all: local_page cuts the API
+            page.goto(url)
+            long_name = "Chifoumi" * 12
+            paste(page, f"""# Pool | 12:00-13:00, statique
+## Sets | 10
+> 3 x 1:00 récup 0:30
+## {long_name} | 5""")
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            lines = lambda: page.locator(".incident b").all_inner_texts()
+            clock = lambda: page.evaluate("new Date().toTimeString().slice(0, 5)")
+            def home():
+                while not page.locator("#accueil").count():
+                    page.click("text=‹ Retour")
+            def start():
+                home()
+                # Sessions already done are folded
+                page.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+                page.locator(".ligne > button", has_text="Pool").first.click()
+                if page.locator("text=Caler le début sur maintenant").count():
+                    page.click("text=Caler le début sur maintenant")
+                page.click("text=Démarrer la séance")
+            def report(button="#live .danger"):
+                page.click(button)
+                assert "Chronos arrêtés" in page.inner_text("#urgence") and page.locator("#urgence li").count() == 5
+                moment = clock()
+                page.click("text=Fermer")
+                return moment
+            def finish():
+                page.click("#live .haut button:has-text('Fin')")
+                page.click("text=Sûr ?")
+                page.wait_for_selector("#rem")
+
+            # Nothing reported: nothing shown, and the usual confirmation
+            start()
+            finish()
+            assert not lines() and "inc" not in db()["cours"]
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+            assert db()["cours"] is None
+
+            # From the session, then from the programme, with and without a timer, and after a reload
+            start()
+            page.click("#go")
+            first = report()
+            page.clock.run_for(120_000)
+            page.click("text=Programme")
+            second = report("#mini .danger")
+            page.click("#go2")
+            page.reload()
+            page.locator(".bas .fort").click()
+            page.clock.run_for(60_000)
+            third = report()
+            finish()
+            expected = [f"Incident signalé à {first}, pendant Sets", f"Incident signalé à {second}, pendant Sets", f"Incident signalé à {third}, pendant {long_name}"]
+            assert lines() == expected and first != second != third, lines()
+            assert page.evaluate("[...document.querySelectorAll('.incident')].every(x => x.scrollWidth <= x.clientWidth)"), "A long name fits on a phone"
+            page.click("text=Copier le bilan")
+            copied = page.locator("textarea").first.input_value()
+            assert "\n".join(expected) in copied, copied
+            page.click("text=‹ Retour")
+
+            # A mistake is removed, with a confirmation
+            page.click(".incident >> nth=1 >> text=Retirer")
+            assert len(lines()) == 3
+            page.click(".incident >> nth=1 >> text=Sûr ?")
+            assert lines() == [expected[0], expected[2]]
+            if folder_shots := os.environ.get("APNEA_DECK_SHOTS"):
+                page.screenshot(path=folder_shots + "/incident.png")
+
+            # A new session made from the debrief knows nothing about it
+            page.click("text=En faire une nouvelle séance")
+            assert "incident" not in json.dumps(db()["seances"]).lower() and not any("inc" in s for s in db()["seances"])
+            home()
+            page.click("text=Reprendre")
+            page.click("text=Enregistrer le bilan")
+            page.locator("#accueil .pile button", has_text="Pool").last.click()
+            assert lines() == [expected[0], expected[2]]
+            for _ in range(2):
+                page.click(".incident >> nth=0 >> text=Retirer")
+                page.click(".incident >> nth=0 >> text=Sûr ?")
+            assert not lines() and "inc" not in db()["bilans"][0]
+
+            # Leaving without a debrief says what is lost, in the debrief and on the home page
+            start()
+            report()
+            finish()
+            page.click("text=Terminer sans bilan")
+            page.click("text=Incident non gardé, sûr ?")
+            assert db()["cours"] is None and len(db()["bilans"]) == 1
+            start()
+            report()
+            page.reload()
+            finish()
+            page.click("text=‹ Retour")
+            page.click("text=Abandonner")
+            page.click("text=Incident non gardé, sûr ?")
+            assert db()["cours"] is None
+
+            # The instructions appear even when the phone can store nothing
+            start()
+            page.evaluate("() => { Storage.prototype.setItem = () => { throw new Error('full') } }")
+            report()
+            finish()
+            assert len(lines()) == 1
+
+            english = local_page(browser, errors, locale="en-GB")
+            english.goto(url)
+            english.click("text=Paste a text")
+            english.fill("#imp", "# Pool | 12:00-13:00, static\n## Game | 10")
+            english.click("button:text-is('Add')")
+            english.click("text=Run this session")
+            if english.locator("text=Start from now").count():
+                english.click("text=Start from now")
+            english.click("text=Start the session")
+            english.click("text=Incident")
+            english.click("text=Close")
+            english.click("#live .haut button >> nth=0")
+            english.click("text=Sure?")
+            assert re.fullmatch(r"Incident reported at \d\d:\d\d, during Game", english.inner_text(".incident b"))
+            english.click("text=Finish without a debrief")
+            english.click("text=Incident not kept, sure?")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def dark_display():
     url = "http://localhost:8772"
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
@@ -2305,6 +2444,12 @@ def dark_display():
             background = lambda: page.evaluate("getComputedStyle(document.body).backgroundColor")
             LIGHT, DARK = "rgb(255, 255, 255)", "rgb(0, 0, 0)"
             assert background() == LIGHT, "Light by default, even if the phone is dark"
+            # Android browsers can darken a light page by themselves: "canvas" shows the colour really painted
+            phone = page.context.new_cdp_session(page)
+            phone.send("Emulation.setAutoDarkModeOverride", {"enabled": True})
+            painted = page.evaluate("() => { const d = document.body.appendChild(document.createElement('div')); d.style.backgroundColor = 'canvas'; const c = getComputedStyle(d).backgroundColor; d.remove(); return c }")
+            assert painted == LIGHT, ("The browser must not darken the light display", painted)
+            phone.send("Emulation.setAutoDarkModeOverride", {"enabled": False})
             page.select_option("#vue", "auto")
             assert background() == DARK
             page.emulate_media(color_scheme="light")
@@ -2341,7 +2486,7 @@ Calm
             page.clock.run_for(12_000)
             readable("recovery")
             colours.append(page.evaluate("getComputedStyle(document.getElementById('chrono')).backgroundColor"))
-            assert len(set(colours)) == 3, colours
+            assert colours[0] == colours[1] != colours[2], colours
             page.click("text=Objectifs")
             readable("goals")
             page.click("text=Incident")
@@ -2350,6 +2495,11 @@ Calm
             for state in "012":
                 page.evaluate("s => document.getElementById('ecart').dataset.r = s", state)
                 readable("lateness " + state)
+            page.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')), e = d.cours.et[0]; e.ch = null; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            page.reload()
+            readable("time left")
+            page.clock.run_for(700_000)
+            readable("time exceeded")
             page.click(".bas button:first-child")
             readable("programme")
             page.click("text=Retour à la séance")
@@ -2618,6 +2768,28 @@ def cycles():
                 sent(page)
                 ready(page, url)
                 assert "cycle « Nouveau cycle »" in page.locator(".ligne", has_text="Three").inner_text()
+            # From an open session, without editing it: print, save as a template, duplicate
+            before = db()["seances"]
+            shown = lambda: a.locator("#actions button").all_inner_texts()
+            open_one = lambda: a.locator(".ligne > button", has_text="One").first.click()
+            open_one()
+            assert shown() == ["Imprimer, PDF ou Word", "Enregistrer comme modèle", "Dupliquer"]
+            a.fill("#pd", "12:10")
+            a.dispatch_event("#pd", "change")
+            a.click("#actions >> text=Imprimer, PDF ou Word")
+            assert a.locator("text=Télécharger en PDF").count()
+            a.click("text=‹ Retour")
+            a.click("#actions >> text=Enregistrer comme modèle")
+            assert db()["modeles"][-1]["titre"] == "One" and "enc" not in db()["modeles"][-1] and db()["seances"] == before
+            home()
+            open_one()
+            a.click("#actions >> text=Dupliquer")
+            assert a.input_value("#ti") == "One (copie)"
+            copies = [s for s in db()["seances"] if s["titre"] == "One (copie)"]
+            assert copies[-1]["debut"] == "12:00" and "faite" not in copies[-1] and len(db()["seances"]) == len(before) + 1
+            assert [s for s in db()["seances"] if s["id"] in {b["id"] for b in before}] == before, "The session itself does not change"
+            home()
+            sent(a)
             # A phone with the data of an earlier version
             a.evaluate("addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2')); delete d.cycles; for (const k in d.sync) if (/^cycles/.test(k)) delete d.sync[k]; localStorage.setItem('bassin-2', JSON.stringify(d))")
             ready(a, url)
@@ -2795,6 +2967,7 @@ Calm
 ## Static | 10
 > 3 x 1:00 1:10 1:20 récup 0:30 binômes signal 0:15""")
             a.click("text=Annonces vocales")
+            a.select_option("#bips", "10")
             a.click("text=Rendre publique")
             a.click("text=Visible par tous, sûr ?")
             a.click("text=Enregistrer comme modèle")
@@ -2813,6 +2986,8 @@ Calm
             if a.locator("text=Caler le début").count():
                 a.click("text=Caler le début")
             a.click("text=Démarrer la séance")
+            a.click("text=Incident")
+            a.click("text=Fermer")
             a.click(".bas button:first-child")
             a.click("text=Retour à la séance")
             a.click("text=Fin")
@@ -2823,6 +2998,11 @@ Calm
             sent(a)
             full = kept(a)
             assert all(len(items) == 1 for items in full.values())
+            # The incident stays in the debrief: nothing in the session, which is public
+            assert [x["n"] for x in full["bilans"][0]["inc"]] == ["Sets"] and "inc" not in full["seances"][0]
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "/api/public") as answer:
+                public = answer.read().decode()
+            assert "Sent" in public and '"inc"' not in public and "bilans" not in public
             content = export(a)
             data = json.loads(content)
             assert data["app"] == "apnea-deck" and data["format"] == 1 and set(data) == {"app", "format", "date", *KINDS}
@@ -3054,7 +3234,7 @@ def get_ready():
 
             # The delay: a choice, or another value, and it counts in the durations
             edit(3)
-            assert "Durée estimée : 4:30" in text(), text()
+            assert "Durée estimée : 2:30" in text(), text()
             page.select_option("#avant", "autre")
             other = "[aria-label='Autre durée'] input"
             for bad, message in (("10:01", "Indiquez une durée de 10 minutes au plus."), ("x", "Autre durée : écrivez le temps comme 1:30.")):
@@ -3082,7 +3262,7 @@ def get_ready():
                 page.select_option("#avant", choice)
                 assert minutes() == expected and page.is_visible("#compte") == (choice != "0"), (choice, minutes())
             page.fill(other, "3:20")
-            assert minutes() == "24" and "Exercice 2:20, mise en place 2:00, préparation 3:20" in text(), text()
+            assert minutes() == "24" and "Exercice 2:20, mise en place 0:00, préparation 3:20" in text(), text()
             page.fill(other, "x")
             assert minutes() == "24"
             page.select_option("#ty", "pause")
@@ -3161,7 +3341,7 @@ def get_ready():
             assert said() == ["fr: Premier nageur, série 1"]
 
             # Every other timer starts by itself after the delay
-            expected = [("apnée, 25 m", sign, "Apnée, 25 m"), ("apnée, 25 m", gap(10), "Apnée, 25 m"), ("apnée, 1:00", "", "Apnée · 1 sur 2"), ("apnée, 0:20", "", "Apnée · 1 sur 2"),
+            expected = [("apnée, 25 m", sign, "Apnée, 25 m"), ("apnée, 25 m", gap(10), "Apnée, 25 m"), ("apnée, 1:00", "", "Apnée\n1 sur 2"), ("apnée, 0:20", "", "Apnée\n1 sur 2"),
                         ("apnée A, 1:00", "", "Apnée A"), ("Chrono libre", "", "Chrono libre"), ("apnée, 40 m", sign, "Apnée, 40 m")]
             for i, (after, sentence, first) in enumerate(expected, 1):
                 step()
@@ -3185,7 +3365,7 @@ def get_ready():
             page.click("text=Fin")
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
-            page.click("button:text-is('Confirmer')")
+            page.click("text=Incident non gardé, sûr ?")
             page.select_option("#langue", "en")
             page.click("text=Paste a text")
             for bad in ("pause 5:00 ready 0:10", "free ready 0:00", "free ready 10:01", "free ready x"):
@@ -3203,6 +3383,271 @@ def get_ready():
             assert "The beep is only for the first diver. The others start 30 s apart, without a beep." in text()
             assert phase() == "Get ready" and page.inner_text("#saut") == "Start without waiting"
             assert "Safety by the previous diver, 30 s between divers." in text()
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def setup_time():
+    """The setup counts in every exercise and in the total. What was saved before this rule is converted once."""
+    url = "http://localhost:8792"
+    sets = {"t": "series", "n": 2, "durs": [300], "repos": [575], "bin": False, "sig": 0}  # 19:35, so 21:35 with the setup
+    step = lambda name, kind, minutes, timer=None: {"id": name.lower(), "nom": name, "cat": kind, "min": minutes, "lignes": [], "ch": timer}
+    steps = lambda: [step("Intro", "Autre", 5), step("Timer", "Statique", 22, sets), step("Plain", "Statique", 10), step("Rest", "Récupération", 5, {"t": "pause", "dur": 300})]
+    session = lambda key, **o: {"id": key, "titre": key, "disc": "statique", "enc": "", "note": "", "debut": "12:00", "fin": "13:00", "ex": steps(), **o}
+    debrief = {"id": "old-debrief", "titre": "Old debrief", "disc": "statique", "enc": "", "t0": 1767265200000, "fin": 1767268800000, "k": 1, "note": "",
+               "et": [{**step("Plain", "Statique", 10), "st": "fait", "pd": 1767265200000, "pf": 1767265800000, "pmin": 10, "rd": 1767265200000, "rf": 1767265920000}]}
+    old = {"seances": [session("todo"), session("done", date="2026-12-01", faite="2026-12-01"), session("five", prep=5)], "modeles": [session("template")],
+           "biblio": [{**step("Mine", "Statique", 22, sets), "pour": "statique"}, {**step("Short", "Statique", 10), "pour": "statique"}], "bilans": [debrief], "cycles": []}
+    minutes = lambda items, key: [e["min"] for e in next(x for x in items if x["id"] == key)["ex"]]
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8792"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            row2 = lambda page, name: page.locator(".ligne", has=page.locator(f"button:has-text('{name}')")).inner_text()
+            shot = lambda page, name: os.environ.get("SHOTS") and page.screenshot(path=f"{os.environ['SHOTS']}/setup-{name}.png", full_page=True)
+
+            # Offline, with data of an earlier version
+            page = local_page(browser, errors, clock=True)
+            page.clock.set_system_time("2027-01-01T11:00:00Z")
+            page.goto(url)
+            running = {**session("running"), "src": "todo", "vue": "live", "t0": 1767265200000, "fin": 1767268800000, "k": 0,
+                       "et": [{**e, "st": "avenir" if i else "cours", "pd": 1, "pf": 2, "pmin": e["min"], "rd": None if i else 1767265200000, "rf": None} for i, e in enumerate(steps())]}
+            del running["ex"]
+            page.evaluate("d => localStorage.setItem('bassin-2', JSON.stringify(d))", {**old, "cours": running, "moi": "", "sync": {}})
+            for _ in range(2):  # The second time changes nothing
+                page.reload()
+                found = db(page)
+                for key in ("todo", "template"):
+                    items = found["seances"] + found["modeles"]
+                    assert minutes(items, key) == [5, 20, 10, 5], minutes(items, key)
+                assert minutes(found["seances"], "five") == [5, 22, 10, 5], "22 minutes do not cover 19:35 and 5 minutes of setup"
+                assert next(x for x in found["seances"] if x["id"] == "done") == old["seances"][1] and found["bilans"] == old["bilans"]
+                assert [e["min"] for e in found["cours"]["et"]] == [5, 22, 10, 5], "The session in progress does not change"
+                assert [e["min"] for e in found["biblio"]] == [20, 10]
+            page.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.cours = null; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            page.reload()
+
+            text = lambda: page.inner_text("#app")
+            row = lambda name: page.locator(".ligne", has=page.locator(f"button:has-text('{name}')"))
+            total = lambda: int(re.search(r"exercices : (\d+) min", text()).group(1))
+            card = lambda name: page.locator(".carte", has=page.locator(f"h3:text-is('{name}')"))
+            cards = lambda: [re.sub(r" min.*", "", x) for x in page.locator(".carte > div > small").all_inner_texts()]
+            back = lambda: page.click("text=‹ Retour")
+            last = lambda: db(page)["seances"][-1]
+            assert "44 min d'exercices" in row("todo").inner_text()
+            page.click("#faites > summary")
+            assert "42 min d'exercices" in row("done").inner_text(), "Nothing is added to a session already done"
+
+            # Session page and exercise form
+            row("todo").locator("text=Modifier").click()
+            assert cards() == ["5", "22", "12", "5"] and total() == 44
+            assert "22 min (exercice 20, mise en place 2), Statique, avec chrono" in card("Timer").inner_text()
+            assert card("Intro").locator("small").first.inner_text() == "5 min, Autre"
+            assert "Durée estimée : 21:35" in card("Timer").inner_text() and "Utiliser cette durée" not in card("Timer").inner_text()
+            page.fill("#pr", "4")
+            assert cards() == ["5", "24", "14", "5"] and total() == 48, "Follows while typing"
+            page.fill("#pr", "0")
+            assert cards() == ["5", "20", "10", "5"] and "mise en place" not in card("Plain").inner_text()
+            page.fill("#pr", "2")
+            card("Plain").locator("text=Modifier").click()
+            assert page.input_value("#me") == "" and "Sans la mise en place, ajoutée par l'application." in text()
+            shot(page, "form")
+            save = lambda: page.click("button:text-is('Enregistrer')")
+            for bad in ("31", "-1", "1.5"):
+                page.fill("#me", bad)
+                save()
+                assert "Mise en place : indiquez un nombre entre 0 et 30." in text(), bad
+            page.fill("#me", "5")
+            save()
+            assert cards() == ["5", "22", "15", "5"]
+            page.click("text=Copier le texte")
+            assert "## Plain | 10 | mise en place 5\n" in page.input_value("#tx") and "## Timer | 20\n" not in page.input_value("#tx"), "Timer is not a name that gives its type"
+            copied = page.input_value("#tx")
+            back()
+            card("Plain").locator("text=Modifier").click()
+            page.select_option("#ca", "Autre")
+            save()
+            assert cards()[2] == "15", "Its own value goes before the type"
+            card("Plain").locator("text=Modifier").click()
+            page.fill("#me", "")
+            save()
+            assert cards()[2] == "10" and "mep" not in db(page)["seances"][0]["ex"][2]
+            card("Timer").locator("text=Modifier").click()
+            page.fill("#mi", "10")
+            assert "Plus long que la durée prévue." in text()
+            page.click("text=Utiliser cette durée")
+            assert page.input_value("#mi") == "20", "The exercise alone"
+            page.select_option("#avant", "120")
+            assert page.input_value("#mi") == "22" and "Durée estimée : 23:35" in text() and "Utiliser cette durée" not in text()
+            page.select_option("#avant", "0")
+            save()
+            assert cards()[1] == "22"
+            back()
+
+            # The text, in both languages
+            paste(page, copied)
+            assert cards() == ["5", "22", "15", "5"], cards()
+            back()
+            paste(page, "# Text | 12:00-13:00, static\n## Static | 10 | setup 5\n## Static 2 | 10 | setup 99\n## Recovery | 5\n## Recovery 2 | 5 | setup 1")
+            assert cards() == ["15", "12", "5", "6"], cards()
+
+            # The frame of the time slot
+            frame = lambda: page.evaluate("[document.getElementById('marge').className, getComputedStyle(document.getElementById('marge')).borderTopWidth]")
+            for end, margin, name in (("12:48", "10 min de marge", ""), ("12:47", "9 min de marge", "alerte"), ("12:38", "Tout rentre juste", "alerte"), ("12:37", "1 min de trop", "trop")):
+                page.fill("#fi", end)
+                assert margin in page.inner_text("#marge") and frame() == [name, "3px"], (end, frame())
+                shot(page, "frame-" + (name or "plain"))
+            page.fill("#fi", "12:30")
+            page.click("text=Ajuster au créneau")
+            assert total() == 30 and [e.get("mep") for e in last()["ex"]] == [5, None, None, 1], "The setup is never shortened"
+
+            # Copies
+            page.click("text=Enregistrer comme modèle")
+            assert [e.get("mep") for e in db(page)["modeles"][-1]["ex"]] == [5, None, None, 1] and total() == 30
+            page.click("text=Créer une séance")
+            assert total() == 30
+            page.click("text=Dupliquer")
+            assert total() == 30
+            page.click("text=+ Exercice type")
+            assert "22 min (exercice 20, mise en place 2)" in page.locator(".pile button", has_text="Mine").inner_text()
+            page.locator(".pile button", has_text="Mine").click()
+            assert total() == 52
+            back()
+
+            # Provided content: the templates still fit their 90 minutes
+            page.click("text=Voir les séances modèles")
+            assert "Dynamique, 90 min d'exercices" in text() and "Statique, 87 min d'exercices" in text(), text()
+            page.locator(".pile button", has_text="90 min d'exercices").first.click()
+            page.click("text=Créer une séance")
+            assert total() == 90 and "Plus long" not in text()
+            back()
+
+            # A session done before: its copy is converted, and so is the session itself once it has to be done again
+            page.evaluate("document.getElementById('faites').open = true")
+            row("done").locator("text=Modifier").click()
+            assert total() == 42 and page.locator("#me").count() == 0
+            page.click("text=Copier le texte")
+            assert "## Timer | 20 | mise en place 2\n" in page.input_value("#tx")
+            back()
+            page.click("text=Dupliquer")
+            assert total() == 44
+            back()
+            page.evaluate("document.getElementById('faites').open = true")
+            page.locator("#faites .ligne >> text=Modifier").click()
+            page.click("text=Remettre à faire")
+            back()
+            assert minutes(db(page)["seances"], "done") == [5, 20, 10, 5]
+
+            # Sheet, times, session in progress
+            row("five").locator("button").first.click()
+            page.fill("#pd", "12:00")
+            assert "12:05 à 12:32" in text() and "27 min (exercice 22, mise en place 5)" in text()
+            page.click("text=Imprimer, PDF ou Word")
+            sheet = page.inner_text("#fiche")
+            assert "12:05 - 12:32" in sheet and "27’" in sheet and "52’" in sheet, sheet
+            printed = pdf_pages(download(page, "Télécharger en PDF").path())[0]
+            assert "12:05 - 12:32" in printed and "27’" in printed and "52’" in printed, printed
+            word = zipfile.ZipFile(download(page, "Télécharger en Word").path()).read("word/document.xml").decode()
+            assert "12:05 - 12:32" in word and "27’" in word and "52’" in word
+            back()
+            page.clock.set_system_time("2027-01-01T12:00:00Z")
+            page.click("text=Démarrer la séance")
+            assert [e["min"] for e in db(page)["cours"]["et"]] == [5, 27, 15, 5]
+            assert "Pile à l'heure. Fin estimée 12:52" in page.inner_text("#ecart"), page.inner_text("#ecart")
+            page.click("text=Programme")
+            assert "27 min" in text()
+            page.click("text=+ Ajouter un exercice après celui-ci")
+            page.locator(".pile button", has_text="Short").click()
+            assert db(page)["cours"]["et"][1]["min"] == 15
+            page.click("button:text-is('Retour à la séance')")
+            for wait in (5, 15, 27, 15):
+                page.clock.fast_forward(wait * 60000)
+                page.click("text=Étape suivante")
+            page.clock.fast_forward(5 * 60000)
+            page.click("text=Terminer")
+            assert "Prévu 27 min" in text()
+            page.click("text=Enregistrer le bilan")
+            page.locator(".pile button", has_text="five").last.click()
+            page.click("text=En faire une nouvelle séance")
+            assert [e["min"] for e in last()["ex"]] == [5, 10, 22, 10, 5] and last()["prep"] == 5 and total() == 67, last()
+            back()
+            page.locator(".pile button", has_text="Old debrief").last.click()
+            page.click("text=En faire une nouvelle séance")
+            assert [e["min"] for e in last()["ex"]] == [10] and total() == 12, "12 minutes were spent, setup included"
+            back()
+
+            # Export and import: a file of an earlier version is the same as what was converted here
+            other = local_page(browser, errors)
+            other.goto(url)
+            file = lambda items: {"name": "old.json", "mimeType": "application/json", "buffer": json.dumps({"app": "apnea-deck", "format": 1, **items}).encode()}
+            other.click("button:text-is('Mes données')")
+            other.set_input_files("#fic", file(old))
+            other.click("button:text-is('Importer')")
+            assert minutes(db(other)["seances"], "todo") == [5, 20, 10, 5] and minutes(db(other)["seances"], "done") == [5, 22, 10, 5]
+            other.click("button:text-is('Mes données')")
+            other.set_input_files("#fic", file(old))
+            other.wait_for_selector("text=0 nouveaux, 7 identiques, 0 ajoutés en copie")
+            exported = json.loads(Path(download(other, "Exporter mes données").path()).read_text())
+            other.set_input_files("#fic", file(exported))
+            other.wait_for_selector("text=0 nouveaux, 7 identiques, 0 ajoutés en copie")
+
+            # Public sessions and shared templates, made before or after this rule, in English and on a dark screen
+            other.evaluate("""([s, g]) => { localStorage.setItem("bassin-publiques", JSON.stringify(s)); localStorage.setItem("bassin-communs", JSON.stringify(g)); localStorage.setItem("bassin-affichage", "sombre");
+                const d = JSON.parse(localStorage.getItem("bassin-2")); d.lang = "en"; localStorage.setItem("bassin-2", JSON.stringify(d)) }""",
+                [[{"by": "a", "session": session("before")}, {"by": "a", "session": {**session("after", prep=4), "net": 1}}], {"items": [{"kind": "modeles", "item": session("offered")}, {"kind": "biblio", "item": {**step("Given", "Statique", 22, sets), "pour": "statique"}}, {"kind": "biblio", "item": {**step("Kept", "Statique", 22, sets), "pour": "statique", "net": 1, "mep": 3}}]}])
+            other.reload()
+            assert "44 min of exercises" in row2(other, "before") and "50 min of exercises" in row2(other, "after")
+            other.click(".ligne button:has-text('after')")
+            assert "26 min (exercise 22, setup 4), Static" in other.inner_text("#app")
+            other.click("text=‹ Back")
+            other.click("text=View and edit my exercises")
+            assert "22 min (exercise 20, setup 2)" in other.locator(".pile button", has_text="Given").inner_text() and "25 min (exercise 22, setup 3)" in other.locator(".pile button", has_text="Kept").inner_text()
+            other.click("text=+ New saved exercise")
+            assert "Without the setup, which the app adds." in other.inner_text("#app") and "Empty: the value of the session, or 0 for “Other” and “Recovery”." in other.inner_text("#app")
+            other.fill("#nm", "New")
+            other.fill("#mi", "22")
+            other.select_option("#ca", "Statique")
+            other.click("button:text-is('Save')")
+            assert (db(other)["biblio"][-1]["min"], db(other)["biblio"][-1]["net"]) == (22, 1), "A new exercise is not converted"
+            other.click("text=‹ Back")
+            other.locator(".ligne", has_text="todo").locator("text=Edit").click()
+            for end, color in (("12:50", "rgb(255, 212, 0)"), ("12:30", "rgb(168, 13, 38)")):
+                other.fill("#fi", end)
+                assert other.evaluate("getComputedStyle(document.getElementById('marge')).backgroundColor") == color
+                shot(other, "dark-" + end[3:])
+
+            # Two phones and a server that still has the old version
+            def phone():
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block").new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+            a, b = phone(), phone()
+            ready(a, url)
+            put = """async items => { for (const [k, x] of items) { const r = await fetch("/api/" + k, {method: "PUT", body: JSON.stringify(x), headers: {"X-Apnea-Deck": "1", "X-Apnea-Deck-Account": "", "Content-Type": "application/json"}}); if (!r.ok) throw r.status } }"""
+            a.evaluate(put, [["seances/todo", old["seances"][0]], ["biblio/mine", old["biblio"][0]]])
+            online = lambda: a.evaluate("fetch('/api').then(r => r.json())")
+            for page_ in (a, b):
+                ready(page_, url)
+                sent(page_)
+                assert minutes(db(page_)["seances"], "todo") == [5, 20, 10, 5]
+            assert online()["seances"] == old["seances"][:1], "The conversion alone sends nothing"
+            # What an earlier version of the app left on the second phone, with the old text as its last exchange
+            b.evaluate("""s => { const d = JSON.parse(localStorage.getItem("bassin-2")); d.seances = [s]; d.sync["seances/todo"] = JSON.stringify(s); localStorage.setItem("bassin-2", JSON.stringify(d)) }""", old["seances"][0])
+            a.locator(".ligne >> text=Modifier").first.click()
+            a.fill("#ti", "Changed")
+            sent(a)
+            ready(b, url)
+            sent(b)
+            assert db(b)["seances"] == online()["seances"] and online()["seances"][0]["titre"] == "Changed", "The change of the first phone is not lost"
+            assert minutes(online()["seances"], "todo") == [5, 20, 10, 5], "Converted only once"
+
             assert not errors, errors
             browser.close()
         finally:
@@ -3349,7 +3794,181 @@ def demo():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
+def live_screen():
+    """Colours of the phases, earlier beep, and time left without a timer."""
+    url = "http://localhost:8797"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8797"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True, viewport={"width": 320, "height": 700})
+            page.goto(url)
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            skip = lambda s: page.clock.run_for(round(s * 1000))
+            look = lambda: page.evaluate("() => { const c = document.getElementById('chrono'), s = getComputedStyle(c); return [s.backgroundColor, s.borderTopColor === 'rgb(255, 212, 0)'] }")
+            fits = lambda: page.evaluate("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('#chrono *, #duree, #duree *')].every(e => e.getBoundingClientRect().right <= innerWidth)")
+            BLUE, GREEN, NEUTRAL = "rgb(11, 79, 179)", "rgb(11, 90, 43)", "rgb(223, 244, 249)"
+
+            def beeps(seconds):
+                """The seconds, rounded, at which the phone beeps."""
+                heard, before = [], page.evaluate("beeps")
+                for i in range(seconds * 2):
+                    skip(.5)
+                    now = page.evaluate("beeps")
+                    heard += [i // 2] * (now - before)
+                    before = now
+                return heard
+
+            def step():
+                page.locator(".bas .fort").click()
+                if page.locator(".bas .fort", has_text="sûr").count():
+                    page.locator(".bas .fort").click()
+
+            paste(page, """# Screen | 12:00-15:00, statique
+## Sets | 10
+> 2 x 0:30 récup 0:20
+## Regular | 10
+> 2 départ 0:20 récup 0:15
+## Fixed | 10
+> 2 x 25 m départ 0:20
+## Breaths | 10
+> 2 x 0:20 inspirations 4
+## Buddies | 10
+> 1 x 0:20 récup 0:20 binômes
+## Short | 10
+> 2 x 0:12 récup 0:12
+## Signal | 10
+> 1 x 0:30 signal 0:10
+## Free | 10
+> libre
+## Ready | 10
+> 1 x 0:20 préparation 0:20
+## Pause | 10
+> pause 0:20
+## Game | 15 | mise en place 0
+In pairs""")
+            # The setting: 3 by default, nothing stored
+            assert "bips" not in db()["seances"][-1] and page.input_value("#bips") == "3"
+            page.select_option("#bips", "5")
+            assert db()["seances"][-1]["bips"] == 5
+            page.select_option("#bips", "3")
+            assert "bips" not in db()["seances"][-1]
+            page.select_option("#bips", "10")
+            page.click("text=Enregistrer comme modèle")
+            assert db()["modeles"][-1]["bips"] == 10 and page.input_value("#bips") == "10"
+            page.select_option("#bips", "5")
+            assert db()["modeles"][-1]["bips"] == 5 and db()["seances"][-1]["bips"] == 10, "The copy does not touch the original"
+            page.click("text=‹ Retour")
+            page.click("text=‹ Retour")
+            page.locator(".ligne >> text=Modifier").last.click()
+            launch(page)
+            assert db()["cours"]["bips"] == 10
+
+            # Sets: blue then green, the frame in the last 10 seconds, the colour kept when paused
+            assert look() == [BLUE, False] and page.inner_text("#phase") == "Apnée\n1 sur 2" and fits()
+            page.click("#go")
+            assert beeps(19) == [] and look() == [BLUE, False]
+            skip(1.2)
+            assert look() == [BLUE, True] and page.evaluate("beeps") == 1
+            page.click("#go")
+            assert look() == [BLUE, False], "Paused"
+            page.click("#go")
+            assert len(beeps(10)) == 4, "3, 2, 1, then the end"
+            assert look() == [GREEN, False] and page.inner_text("#phase") == "Récupération\n1 sur 2" and fits()
+            skip(11)
+            assert look() == [GREEN, True] and fits()
+            # A reload keeps the setting
+            page.reload()
+            assert look() == [GREEN, False] and db()["cours"]["bips"] == 10
+
+            # Regular starts: never green before the real recovery
+            step()
+            page.click("#go")
+            skip(1)
+            assert look() == [NEUTRAL, False]
+            skip(20)
+            assert look() == [NEUTRAL, False] and "Dernière série" in page.inner_text("#phase")
+            skip(20)
+            assert look() == [GREEN, False]
+            step()
+            page.click("#go")
+            skip(1)
+            assert look() == [NEUTRAL, False] and "Récupération" not in page.inner_text("#chrono")
+            skip(20)
+            assert look() == [BLUE, False], "The last distance is timed on its own"
+            step()
+            page.click("#go")
+            skip(1)
+            assert look()[0] == BLUE
+            skip(20)
+            assert look() == [GREEN, False]
+            step()
+            page.click("#go")
+            skip(21)
+            assert look()[0] == GREEN and "Changement de rôle" in page.inner_text("#phase") and fits()
+
+            # Too short for the early beep: only 3, 2, 1 and the change of phase
+            step()
+            page.click("#go")
+            assert len(beeps(13)) == 4
+            # The early beep replaces the signal of the same second: 10, 20, then 3, 2, 1 and the end
+            step()
+            page.click("#go")
+            assert len(beeps(25)) == 2
+            step()
+            page.click("#go")
+            skip(5)
+            assert look() == [NEUTRAL, False]
+            step()
+            page.click("#go")
+            assert look() == [NEUTRAL, False] and len(beeps(15)) == 1
+            step()
+            assert look() == [GREEN, False]
+
+            # Without a timer: large time left above the instructions, and never a beep
+            step()
+            left = lambda: " ".join(page.inner_text("#duree").split())
+            count = page.evaluate("beeps")
+            assert left() == "Il reste 15 min" and not page.locator("#chrono").count() and fits()
+            assert "Reste" not in page.inner_text("#plage")
+            assert page.evaluate("document.getElementById('duree').getBoundingClientRect().bottom <= document.querySelector('.corps ul').getBoundingClientRect().top")
+            assert page.evaluate("parseFloat(getComputedStyle(document.querySelector('#duree b')).fontSize)") >= 80
+            skip(13 * 60 + 30)
+            assert left() == "Il reste 2 min", left()
+            skip(60)
+            assert re.fullmatch(r"Il reste (29|30|31) s", left()), left()
+            assert page.get_attribute("#duree", "data-fin") is None
+            skip(40)
+            assert re.fullmatch(r"Dépassé de (8|9|10|11) s", left()), left()
+            assert page.get_attribute("#duree", "data-fin") == ""
+            skip(120)
+            assert left() == "Dépassé de 2 min" and fits() and page.evaluate("beeps") == count
+            page.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.lang = 'en'; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            page.reload()
+            assert left() == "Over by 2 min"
+
+            # An unknown value counts as none: the beeps are those of before
+            page.evaluate("""() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.cours = null; d.lang = 'fr'; d.seances[0].bips = 7; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            page.reload()
+            page.locator(".ligne >> text=Modifier").last.click()
+            assert page.input_value("#bips") == "3"
+            launch(page)
+            assert "bips" not in db()["cours"]
+            page.click("#go")
+            assert beeps(26) == []
+            assert len(beeps(5)) == 4
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, setup_time, live_screen, demo]
 
 
 def main():
