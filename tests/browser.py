@@ -5093,7 +5093,8 @@ def sharing():
             alice.click("#live button:text-is('Sûr ?')")
             assert not alice.locator("#maj").count()
             alice.click("text=Enregistrer le bilan")
-            alice.click("text=Recharger")
+            with alice.expect_navigation():  # Reading the page while it reloads would fail
+                alice.click("text=Recharger")
             until(alice, "document.documentElement.dataset.version === '1.1.0'")
             ready(alice, url)
             assert not alice.locator("#maj").count() and "Bilans (1)" in alice.inner_text("#app")
