@@ -2261,13 +2261,13 @@ def voice():
             launch(page)
             said()
             page.click("#go")
-            assert said() == ["fr: Départ 1"]
+            assert said() == ["fr: Premier nageur, série 1"]
             assert run(34) == ["fr: 30 secondes"] and run(18) == ["fr: 10 secondes"]
-            assert run(7) == ["fr: Départ 2"]
+            assert run(7) == ["fr: Premier nageur, série 2"]
             page.click("text=Couper la voix")
             assert run(40) == []
             page.click("text=Remettre la voix")
-            assert run(21) == ["fr: 10 secondes", "fr: Départ 3. Dernière série"]
+            assert run(21) == ["fr: 10 secondes", "fr: Premier nageur, série 3. Dernière série"]
             page.click("#go")
             assert run(60) == [], "Silent while paused"
             # The voice also works from the programme
@@ -2287,7 +2287,7 @@ def voice():
             assert run(56) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Dernière série"]
             step()
             page.click("#go")
-            assert said() == ["fr: Départ 1"] and run(59) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Départ 2. Dernière série"]
+            assert said() == ["fr: Premier nageur, série 1"] and run(59) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Premier nageur, série 2. Dernière série"]
             step()
             page.click("#go")
             assert run(41) == ["fr: 30 secondes", "fr: 10 secondes", "fr: Récupération"], "A timed swim is not static"
@@ -2600,7 +2600,7 @@ def export_import():
 ## Sets | 10
 Calm
 ! Never alone
-> 4 x 25 50 25 25 m inspirations 4 5 6 écart 0:20
+> 4 x 25 50 25 25 m inspirations 4 5 6 écart 0:20 préparation 0:30
 ## Static | 10
 > 3 x 1:00 1:10 1:20 récup 0:30 binômes signal 0:15""")
             a.click("text=Annonces vocales")
@@ -2677,6 +2677,7 @@ Calm
             foreign = "Ce fichier ne vient pas d'Apnea Deck ou est abîmé."
             for bad in ("", "{", "null", "[]", "{}", b"\xff\x00", content[:-9], broken(lambda d: d.update(app="other")), broken(lambda d: d.update(seances="x")),
                         broken(lambda d: d["seances"].append({"id": "b"})), broken(lambda d: d["seances"][0].update(id="../x")), broken(lambda d: d["seances"][0]["ex"][0].update(min="<b>")),
+                        broken(lambda d: d["seances"][0]["ex"][0]["ch"].update(avant=601)), broken(lambda d: d["seances"][0]["ex"][0]["ch"].update(avant="<b>")),
                         broken(lambda d: d["cycles"][0].update(seances=[{"s": {}}])), broken(lambda d: d["bilans"][0].update(t0="x")), broken(lambda d: d["seances"][0].update(niv=["<b>"]))):
                 assert choose(a, bad) == foreign, bad
             assert "plus récente" in choose(a, broken(lambda d: d.update(format=2)))
@@ -2807,7 +2808,194 @@ Rest""")
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions]
+def get_ready():
+    """Who the beeps are for, and the time to get ready before the first start."""
+    url = "http://localhost:8791"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8791"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True)
+            page.goto(url)
+            lines = ["3 départ 1:00 récup 0:30 préparation 0:30", "2 x 25 50 m départ 1:00 préparation 0:10", "2 x 25 m inspirations 4 écart 0:10 préparation 0:10",
+                     "2 x 1:00 récup 0:20 signal 0:15 préparation 0:10", "2 x 0:20 inspirations 4 préparation 0:10", "2 x 1:00 récup 0:20 binômes préparation 0:10",
+                     "libre signal 0:15 préparation 10:00", "1 x 40 m préparation 0:45", "pause 5:00"]
+            source = "# Ready | 12:00-13:00, dynamique, 2 participants, 1 ligne d'eau, 25 m en 0:25\n" + "\n".join(f"## E{i} | 20\n> {x}" for i, x in enumerate(lines))
+            paste(page, source)
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            ch = lambda i=0: db()["seances"][-1]["ex"][i]["ch"]
+            text = lambda: page.inner_text("#app")
+            skip = lambda s: page.clock.run_for(int(s * 1000))
+            beeps = lambda: page.evaluate("beeps")
+            edit = lambda i: page.locator(".carte", has_text=f"E{i}").locator("text=Modifier").click()
+            save = lambda: page.click("button:text-is('Enregistrer')")
+            assert [ch(i).get("avant") for i in range(9)] == [30, 10, 10, 10, 10, 10, 600, 45, None]
+            page.click("text=Copier le texte")
+            assert page.input_value("#tx") == source
+            page.click("text=‹ Retour")
+            page.click("text=Imprimer, PDF ou Word")
+            assert "puis 0:30 de récupération, préparation 0:30" in page.inner_text("#fiche")
+            page.click("text=‹ Retour")
+
+            # In the form: the sentence follows the start rule
+            only = "Le bip ne concerne que le premier nageur. Les suivants partent "
+            regular, sign = only + "selon la consigne de l'encadrant.", only + "après le signe OK du précédent, jamais au bip."
+            gap = lambda s: only + f"avec {s} s d'écart, sans bip."
+            edit(1)
+            assert page.inner_text("#qui") == sign and page.input_value("#avant") == "10"
+            page.select_option("#su", "ecart")
+            assert page.inner_text("#qui") == gap(30)
+            page.click("[aria-label='Ajouter 5 secondes : Avec un écart de']")
+            assert page.inner_text("#qui") == gap(35)
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/ready-form.png", full_page=True)
+            page.select_option("#ty", "departs")
+            assert page.inner_text("#qui") == regular
+            page.select_option("#ty", "series")
+            assert page.locator("#qui").count() == 0 and page.locator("#avant").count() == 1
+            for kind in ("pause", ""):
+                page.select_option("#ty", kind)
+                assert page.locator("#avant").count() == 0, "No delay before a countdown"
+            page.click("text=‹ Retour")
+
+            # The delay: a choice, or another value, and it counts in the durations
+            edit(3)
+            assert "Durée estimée : 4:30" in text(), text()
+            page.select_option("#avant", "autre")
+            other = "[aria-label='Autre durée'] input"
+            for bad, message in (("10:01", "Indiquez une durée de 10 minutes au plus."), ("x", "Autre durée : écrivez le temps comme 1:30.")):
+                page.fill(other, bad)
+                save()
+                assert message in text()
+            page.fill(other, "10:00")
+            page.click("[aria-label='Ajouter 5 secondes : Autre durée']")
+            assert page.input_value(other) == "10:00"
+            page.fill("#mi", "5")
+            save()
+            assert page.input_value("#mi") == "13", "Ten minutes, and the sets"
+            page.select_option("#avant", "0")
+            page.fill("#mi", "20")
+            save()
+            assert "avant" not in ch(3)
+            edit(3)
+            page.select_option("#avant", "10")
+            save()
+            assert ch(3)["avant"] == 10
+            edit(7)
+            assert page.input_value("#avant") == "autre" and page.input_value(other) == "0:45"
+            page.click("text=‹ Retour")
+            page.click("text=Annonces vocales")
+            launch(page)
+            page.evaluate("said.splice(0)")
+            said = lambda: [w for w in page.evaluate("said.splice(0)") if w != "-"]
+            phase, clock = lambda: page.inner_text("#phase"), lambda: page.inner_text("#temps")
+            def step():
+                page.locator(".bas .fort").click()
+                if page.locator(".bas .fort", has_text="sûr").count():
+                    page.locator(".bas .fort").click()
+
+            # Regular starts: get ready, three short beeps, then the start beep and the whole first interval
+            assert regular in text() and phase() == "Préparez-vous" and clock() == "0:30"
+            assert page.inner_text("#suite") == "Ensuite : départ 1, 1:00" and page.inner_text("#saut") == "Démarrer sans attendre"
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=os.environ["SHOTS"] + "/ready-live.png", full_page=True)
+            page.click("#go")
+            skip(20)
+            assert beeps() == 0 and page.inner_text("#go") == "Pause"
+            page.click("#go")
+            skip(60)
+            assert phase() == "Préparez-vous" and beeps() == 0, "Paused"
+            # A reload comes back paused, at the same place
+            page.reload()
+            page.wait_for_selector("#go")
+            assert phase() == "Préparez-vous" and clock() in ("0:10", "0:11"), clock()
+            page.click("#go")
+            skip(9.9)
+            assert said() == [] and beeps() == 3 and phase() == "Préparez-vous"
+            skip(1)
+            assert beeps() == 4 and "1 sur 3" in phase() and clock() in ("0:59", "1:00"), clock()
+            # Too late for "start without waiting": the set is not skipped
+            page.click("#saut")
+            assert "1 sur 3" in phase()
+            skip(1)
+            assert said() == ["fr: Premier nageur, série 1"]
+            # After a pause: no new delay
+            page.click("#go")
+            page.click("#go")
+            assert "1 sur 3" in phase()
+            # An incident stops the preparation as well, and "Start again" has it again
+            skip(240)
+            assert page.inner_text("#go") == "Recommencer"
+            page.click("#go")
+            assert phase() == "Préparez-vous" and page.inner_text("#go") == "Pause"
+            skip(5)
+            page.click("text=Incident")
+            skip(60)
+            page.click("text=Fermer")
+            assert phase() == "Préparez-vous" and page.inner_text("#go") == "Démarrer"
+
+            # Without waiting, running or not, with one tap or two
+            page.evaluate("beeps = 0; said.splice(0)")
+            page.click("#saut")
+            page.click("#saut")
+            assert "1 sur 3" in phase() and beeps() == 1
+            skip(1)
+            assert said() == ["fr: Premier nageur, série 1"]
+
+            # Every other timer starts by itself after the delay
+            expected = [("apnée, 25 m", sign, "Apnée, 25 m"), ("apnée, 25 m", gap(10), "Apnée, 25 m"), ("apnée, 1:00", "", "Apnée · 1 sur 2"), ("apnée, 0:20", "", "Apnée · 1 sur 2"),
+                        ("apnée A, 1:00", "", "Apnée A"), ("Chrono libre", "", "Chrono libre"), ("apnée, 40 m", sign, "Apnée, 40 m")]
+            for i, (after, sentence, first) in enumerate(expected, 1):
+                step()
+                assert phase() == "Préparez-vous" and page.inner_text("#suite").endswith(after), page.inner_text("#suite")
+                assert (sentence or only) in text() if sentence else only not in text()
+                page.evaluate("beeps = 0; said.splice(0)")
+                page.click("#go")
+                skip(ch(i)["avant"] + 1)
+                assert phase().startswith(first) and beeps() == 4, (i, phase(), beeps())
+                said_now = said()
+                assert i != 1 or said_now == [], "Waiting for the OK sign: never told to go"
+                if i == 6:
+                    skip(15)
+                    assert beeps() == 5 and page.inner_text("#saut") == "Remettre à zéro"
+                    page.click("#saut")
+                    assert phase() == "Préparez-vous" and page.inner_text("#go") == "Démarrer"
+            step()
+            assert clock() == "5:00" and only not in text()
+
+            # English
+            page.click("text=Fin")
+            page.click("text=Sûr ?")
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+            page.select_option("#langue", "en")
+            page.click("text=Paste a text")
+            for bad in ("pause 5:00 ready 0:10", "free ready 0:00", "free ready 10:01", "free ready x"):
+                page.fill("#imp", f"# Bad | 20:00-21:00\n## Step | 5\n> {bad}")
+                page.click("button:text-is('Add')")
+                assert "Timer not understood" in text(), bad
+            english = "# English | 20:00-21:00, dynamic\n## Sets | 9\n> 2 x 50 m starts 2:00 gap 0:30 ready 0:20"
+            page.fill("#imp", english)
+            page.click("button:text-is('Add')")
+            page.click("text=Copy the text")
+            assert page.input_value("#tx") == english
+            page.click("text=‹ Back")
+            page.click("text=Run this session")
+            page.click("text=Start the session")
+            assert "The beep is only for the first diver. The others start 30 s apart, without a beep." in text()
+            assert phase() == "Get ready" and page.inner_text("#saut") == "Start without waiting"
+            assert "Safety by the previous diver, 30 s between divers." in text()
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready]
 
 
 def main():

@@ -11,6 +11,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
 - **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. A setup time is added. For planning only, never a start signal.
+- **Beeps and getting ready**: in dynamic, a reminder says that the beep is only for the first diver of each set. Each exercise can leave some time to get ready before the first start.
 - **Voice announcements**: off by default, set for each session. A voice of the phone announces the starts, the time left and the last set, on top of the beeps. It does not replace supervision.
 - **Timer that survives**: it keeps running while the programme is open, and comes back paused, at the same place, if the page reloads.
 - **Training cycles**: group sessions towards a goal, and see how many are done and which one is next.
