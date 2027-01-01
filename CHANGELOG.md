@@ -4,9 +4,19 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- “Edit this text” under the goals of the levels, in each session and personal template. The text can be changed or emptied, 200 characters at most. It follows copies, templates and public sessions, and is used on screen and on the printed sheet (print, PDF and Word). (#55)
+- With accounts, the administrator sets the default text in “Goals by level”, in French and English. Sessions where it was not changed follow it. (#55)
+
 ### Changed
 
+- Safety: “Never hyperventilate, never without supervision.” under the goals is no longer fixed, since it is part of this text. A reminder says so when editing it. The safety page of the printed sheet always keeps “Never hyperventilate, never hold your breath without supervision.” and the alert line. The provided text does not change. (#55)
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.
+
+### Fixed
+
+- A public session with a level disappeared from the home page when the app was opened again. (#55)
 
 ## 1.6.4
 

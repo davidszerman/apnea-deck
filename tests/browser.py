@@ -1565,6 +1565,197 @@ def levels():
             server.wait()
 
 
+def goals_text():
+    """Text under the goals: changed or emptied in a session, default one set by the administrator, and where it is used."""
+    url = "http://localhost:8794"
+    provided = "Objectifs de fin de formation, pas un programme du jour. Jamais d'hyperventilation, jamais sans surveillance."
+    provided_en = "End-of-course goals, not today's programme. Never hyperventilate, never without supervision."
+    always, alert = "Jamais d'hyperventilation, jamais d'apnée sans surveillance.", "Alerte : poste de secours, 15 ou 112"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8794", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone():
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block").new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.set_default_timeout(8000)
+                return page
+
+            def shot(page, name):
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+
+            db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            under = lambda page: page.locator(".buts .avis").all_inner_texts()
+            session = lambda name: next(s for s in db(admin)["seances"] if s["titre"] == name)
+
+            def edit(name):
+                admin.goto(url)
+                admin.locator(".ligne", has=admin.locator("button", has_text=re.compile(rf"^{name}(?! \()"))).first.locator("text=Modifier").click()
+
+            def sheet(page, expected):
+                """The same text when printing, in the PDF and in the Word file. The safety page keeps its two lines."""
+                page.click("text=Imprimer, PDF ou Word")
+                texts = pdf_pages(download(page, "Télécharger en PDF").path())
+                with zipfile.ZipFile(download(page, "Télécharger en Word").path()) as word:
+                    document = word.read("word/document.xml").decode()
+                ElementTree.fromstring(document)
+                cells = page.locator("#fiche .bu td.r").all_inner_texts()
+                assert cells == ([expected] if expected else []), cells
+                flat = " ".join(texts).replace("\n", " ")
+                for content in (flat, document, page.inner_text("#fiche")):
+                    assert always in content and alert in content and "Distance : 50 m" in content
+                    assert not expected or expected in content, (expected, content)
+                    assert expected == provided or provided not in content
+                assert len(texts) == 2 and len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True))) == 2
+                page.click("text=‹ Retour")
+
+            admin = phone()
+            admin.goto(f"{url}/#code={code}")
+            admin.fill("#mdp-password", "david's password")
+            admin.click("text=Enregistrer")
+            admin.click("button:text-is('Objectifs par niveau')")
+            admin.click("text=‹ Retour")
+            for name in ("Old", "Mine", "Empty"):
+                paste(admin, f"# {name} | 20:00-21:00, dynamique, niveaux AP\n## Step | 5")
+                admin.click("text=‹ Retour")
+
+            # Never changed: the text of before, and nothing stored. No level, no text and no button
+            edit("Old")
+            assert under(admin) == [provided] and "avis" not in session("Old")
+            sheet(admin, provided)
+            admin.locator(".niv label:text-is('AP')").click()
+            assert admin.locator("text=Modifier ce texte").count() == 0 and under(admin) == []
+            admin.locator(".niv label:text-is('AP')").click()
+
+            # Changed in one session
+            edit("Mine")
+            shot(admin, "goals-text-session")
+            admin.click("text=Modifier ce texte")
+            assert admin.input_value("#av") == provided
+            assert "Ce texte contient une consigne de sécurité." in admin.inner_text(".page .alerte")
+            shot(admin, "goals-text-form")
+            admin.fill("#av", "  Viser la technique.\nJamais seul. ")
+            mine = "Viser la technique. Jamais seul."
+            assert session("Mine")["avis"] == mine and "avis" not in session("Old")
+            admin.click("text=‹ Retour")
+            assert under(admin) == [mine]
+            sheet(admin, mine)
+
+            # Kept in a copy, a template, a session made from it, and during the session
+            admin.click("button:text-is('Dupliquer')")
+            assert session("Mine (copie)")["avis"] == mine
+            admin.click("text=Enregistrer comme modèle")
+            assert db(admin)["modeles"][-1]["avis"] == mine and admin.locator("text=Modifier ce texte").count() == 1
+            admin.click("button:text-is('Créer une séance')")
+            assert db(admin)["seances"][-1]["avis"] == mine
+            admin.click("text=Lancer cette séance")
+            assert under(admin) == [mine] and admin.locator("text=Modifier ce texte").count() == 0
+            admin.click("text=Démarrer la séance")
+            assert db(admin)["cours"]["avis"] == mine
+            admin.click("button:text-is('Objectifs')")
+            assert under(admin) == [mine]
+            admin.click("text=Fin")
+            admin.click("text=Sûr ?")
+            admin.click("text=Terminer sans bilan")
+            admin.click("button:text-is('Confirmer')")
+
+            # The longest text, with every level, and a character that the PDF cannot show
+            edit("Mine")
+            admin.click("text=Modifier ce texte")
+            admin.fill("#av", "Jamais seul 🐟")
+            admin.click("text=‹ Retour")
+            admin.click("text=Imprimer, PDF ou Word")
+            admin.click("button:text-is('Télécharger en PDF')")
+            assert "🐟" in admin.inner_text(".page")
+            admin.click("text=‹ Retour")
+            admin.click("text=Modifier ce texte")
+            admin.fill("#av", ("Objectif du jour " * 20)[:200].strip())
+            admin.click("text=‹ Retour")
+            sheet(admin, ("Objectif du jour " * 20)[:200].strip())
+            admin.click("text=Modifier ce texte")
+            admin.fill("#av", "W" * 200)
+            admin.click("text=‹ Retour")
+            assert admin.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
+            admin.click("text=Modifier ce texte")
+            admin.click("text=Revenir au texte par défaut")
+            admin.click("text=Sûr ?")
+            assert admin.input_value("#av") == provided and "avis" not in session("Mine")
+            admin.fill("#av", mine)
+
+            # Emptied: it stays empty, and can be written again
+            edit("Empty")
+            admin.click("text=Modifier ce texte")
+            admin.fill("#av", " ")
+            admin.click("text=‹ Retour")
+            assert session("Empty")["avis"] == "" and under(admin) == []
+            sheet(admin, "")
+            admin.click("text=Modifier ce texte")
+            assert admin.input_value("#av") == ""
+            admin.click("text=‹ Retour")
+
+            # Default text, in both languages: followed by the sessions that were not changed
+            admin.goto(url)
+            admin.click("button:text-is('Objectifs par niveau')")
+            card = admin.locator(".carte", has=admin.locator("h3:text-is('Texte sous les objectifs')"))
+            assert provided in card.inner_text() and provided_en in card.inner_text()
+            card.locator("text=Modifier").click()
+            assert (admin.input_value("#av-fr"), admin.input_value("#av-en")) == (provided, provided_en)
+            admin.fill("#av-fr", "Nouveau défaut. Jamais seul.")
+            admin.fill("#av-en", "")
+            shot(admin, "goals-text-admin-form")
+            admin.click("button:text-is('Enregistrer')")
+            card.locator("text=Nouveau défaut. Jamais seul.").wait_for()
+            shot(admin, "goals-text-admin")
+            edit("Old")
+            assert under(admin) == ["Nouveau défaut. Jamais seul."]
+            sheet(admin, "Nouveau défaut. Jamais seul.")
+            edit("Empty")
+            assert under(admin) == []
+            edit("Mine")
+            assert under(admin) == [mine]
+            admin.click("text=Rendre publique")
+            admin.click("text=Visible par tous, sûr ?")
+            sent(admin)
+
+            # A visitor sees both, offline too, in English too
+            visitor = phone()
+            ready(visitor, url, ("/api/public", "/api/templates"))
+            visitor.route("**/api**", lambda route: route.abort())
+            visitor.reload()
+            visitor.locator(".ligne > button", has_text="Mine").click()
+            assert under(visitor) == [mine]
+            visitor.click("text=‹ Retour")
+            paste(visitor, "# Visitor | 12:00-13:00, dynamique, niveaux AP\n## Step | 5")
+            assert under(visitor) == ["Nouveau défaut. Jamais seul."]
+            visitor.click("text=‹ Retour")
+            visitor.select_option("#langue", "en")
+            visitor.locator(".ligne", has_text="Visitor").first.locator("text=Edit").click()
+            assert under(visitor) == [] and visitor.locator("text=Edit this text").count() == 1
+
+            # The provided text again
+            admin.goto(url)
+            admin.click("button:text-is('Objectifs par niveau')")
+            card.locator("text=Modifier").click()
+            admin.click("text=Revenir au texte fourni")
+            admin.click("text=Sûr ?")
+            card.locator(f"text={provided_en}").wait_for()
+            edit("Old")
+            assert under(admin) == [provided]
+
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def printing():
     """Printed sheet: the exercises on one page whenever the text can stay readable, then safety."""
     url = "http://localhost:8771"
@@ -3158,7 +3349,7 @@ def demo():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
 
 
 def main():

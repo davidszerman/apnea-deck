@@ -288,6 +288,29 @@ class AccountsTest(ServerCase):
         self.assertEqual(change({}, {}), 200)
         self.assertEqual(sheet(), {"fr": {}, "en": {}})
 
+    def test_goals_text(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        read = lambda cookie="": self.get(cookie, "/api/templates")["goalsText"]
+        change = lambda fr, en, cookie=david: self.post("goalstext", {"fr": fr, "en": en}, cookie)[0]
+
+        self.assertEqual(read(), {})
+        self.assertEqual(change("Texte", None, bob), 403)
+        self.assertEqual(change("Texte", None, None), 401)
+        for wrong in (1, [], False, "x" * 201):
+            self.assertEqual(change("Texte", wrong), 400, wrong)
+        self.assertEqual(self.post("goalstext", {"fr": "Texte"}, david)[0], 400)
+        self.assertEqual(read(), {}, "Both languages or nothing")
+        self.assertEqual(change("Texte", ""), 200)
+        # Everyone reads them, without an account too. An empty text is not a missing one.
+        for cookie in ("", bob, david):
+            self.assertEqual(read(cookie), {"fr": "Texte", "en": ""})
+        # Saving the safety page does not erase them
+        self.assertEqual(self.post("sheet", {"fr": {}, "en": {}}, david)[0], 200)
+        self.assertEqual(read(), {"fr": "Texte", "en": ""})
+        self.assertEqual(change(None, "Text"), 200)
+        self.assertEqual(read(), {"en": "Text"})
+
     def test_levels(self):
         david = self.admin()
         bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
