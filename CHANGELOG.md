@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.6.6
+
 ### Added
 
 - The pool tests of AIDA, PADI, CMAS and Molchanovs are among the provided exercises: static, dynamic and no fins, one exercise per test. Each one recalls that the official document in force prevails. They appear in existing installations without an import, and saved data does not change. (#65)
