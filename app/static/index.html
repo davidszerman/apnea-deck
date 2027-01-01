@@ -13,9 +13,10 @@ applique();nuit.addEventListener("change",applique);
 </script>
 <style>
 /* plein, barre and effort: dark backgrounds, with surplein, #fff and #fff on them. alarme: red background. erreur: red text.
- The incident screen and the printed sheet keep the light colours in both displays. */
+ The incident screen and the printed sheet keep the light colours in both displays.
+ "only light": without "only", an Android browser may darken the light display by itself when the phone is dark. */
 :root,#urgence,#fiche{--eau:#00a3c7;--fond:#fff;--encre:#06222b;--pale:#dff4f9;--rouge:#c8102e;--jaune:#ffd400;--plein:#06222b;--surplein:#fff;--barre:#06222b;--effort:#06222b;--alarme:#c8102e;--erreur:#c8102e;--bande:#00a3c7}
-:root{color-scheme:light}
+:root{color-scheme:only light}
 :root[data-sombre]{color-scheme:dark;--eau:#4fd0ec;--fond:#000;--encre:#fff;--pale:#173f4b;--plein:#8fe3f5;--surplein:#000;--barre:#0a2730;--effort:#00566b;--alarme:#a80d26;--erreur:#ff9a9a;--bande:#00495a}
 *{box-sizing:border-box;min-width:0}
 body{margin:0;background:var(--fond);color:var(--encre);font:18px/1.4 system-ui,Roboto,sans-serif;overflow-x:clip}
