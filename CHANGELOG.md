@@ -15,6 +15,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - A session opened from the home page or from a cycle can be saved as a template or duplicated without going through “Edit”. These buttons are at the top, with “Print, PDF or Word”, which was below the exercises.
 - “Incident” is now kept for the debrief: its time and the exercise in progress, at the top, with “Remove” in case of a mistake. It is also in the copied text and in the export, and never in a public session. “Finish without a debrief” and “Discard” warn that it will be lost. The incident screen does not change. An earlier version ignores this line. (#53)
 - The page of a session shows its cycle, its place in it and the goal of the cycle. Tapping the line opens the cycle. The name and the place are also on the printed sheet, the PDF and the Word file, unless “Show the cycle” is unchecked. The cycle of a public session stays private. (#57)
+- The pool tests of the FFESSM exams (AEL, AP, ACEL, AC, IE) are among the provided exercises, one exercise per test: “Examen AP : statique 2:00”, “AP exam: static 2:00”. The 400 m and the mannequin have a timer that counts up. They appear in existing installations without an import, and saved data does not change. (#61)
 
 ### Changed
 

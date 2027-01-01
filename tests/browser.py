@@ -199,8 +199,8 @@ def shared():
             names = lambda: a.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
             a.goto(URL)
             a.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
-            for button, count in (("Tous", 16), ("Statique", 10), ("Dynamique", 11), ("Tous", 16)):
-                if button == "Tous" and count == 16 and a.locator(".trois").count() == 0:
+            for button, count in (("Tous", 32), ("Statique", 17), ("Dynamique", 23), ("Tous", 32)):
+                if button == "Tous" and a.locator(".trois").count() == 0:
                     a.click("text=+ Exercice type")
                 else:
                     a.click(f".trois >> text={button}")
@@ -4110,7 +4110,76 @@ def cycle_of_session():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, get_ready, setup_time, live_screen, demo]
+def exam_tests():
+    """Tests of the FFESSM exams among the provided exercises, in both languages, on a phone that already has data."""
+    expected = [
+        ("AEL", "statique 1:30", "static 1:30", "1 x 1:30 signal 0:15"), ("AEL", "25 m", "25 m", "1 x 25 m"),
+        ("AP", "statique 2:00", "static 2:00", "1 x 2:00 signal 0:15"), ("AP", "50 m", "50 m", "1 x 50 m"),
+        ("AP", "4 x 25 m, départ 1:15", "4 x 25 m, start every 1:15", "4 x 25 m départ 1:15"),
+        ("ACEL", "statique 2:30", "static 2:30", "1 x 2:30 signal 0:15"), ("ACEL", "50 m", "50 m", "1 x 50 m"),
+        ("ACEL", "4 x 25 m, départ 1:15", "4 x 25 m, start every 1:15", "4 x 25 m départ 1:15"),
+        ("AC", "statique 3:00", "static 3:00", "1 x 3:00 signal 0:15"), ("AC", "75 m", "75 m", "1 x 75 m"),
+        ("AC", "4 x 50 m, départ 2:00", "4 x 50 m, start every 2:00", "4 x 50 m départ 2:00"),
+        ("IE", "statique 1:00 puis 25 m en 30 s", "static 1:00 then 25 m in 30 s", "1 x 1:30 signal 0:15"),
+        ("IE", "3 x 50 m, départ 1:45", "3 x 50 m, start every 1:45", "3 x 50 m départ 1:45"),
+        ("IE", "400 m palmes", "400 m with fins", "libre"), ("IE", "mannequin", "mannequin", "libre"), ("IE", "sauvetage", "rescue", None)]
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-proxy-server"])
+        errors = []
+        url = (SERVER.parent / "static" / "index.html").as_uri()
+        mine = {"id": "mine", "nom": "My exercise", "cat": "Autre", "min": 5, "lignes": ["Easy"], "ch": None, "pour": "deux", "net": 1}
+        # type-7, hidden before the update, is still “Canards”
+        seed = {"seances": [], "biblio": [mine], "bilans": [], "modeles": [], "cours": None, "moi": "", "sync": {}}
+        for lang in ("fr", "en"):
+            page = local_page(browser, errors, clock=True)
+            page.goto(url)
+            page.evaluate("([d, l]) => { localStorage.setItem('bassin-2', JSON.stringify({ ...d, lang: l })); localStorage.setItem('bassin-communs', JSON.stringify({ hidden: ['type-7'] })) }", [seed, lang])
+            page.reload()
+            title = lambda code, fr, en: f"Examen {code} : {fr}" if lang == "fr" else f"{code} exam: {en}"
+            paste_button, add, library = (("Coller un texte", "Ajouter", "+ Exercice type") if lang == "fr" else ("Paste a text", "Add", "+ Saved exercise"))
+            page.click(f"text={paste_button}")
+            page.fill("#imp", "# Exam | 12:00-15:00, " + ("dynamique" if lang == "fr" else "dynamic") + "\n## First | 5")
+            page.click(f"button:text-is('{add}')")
+            for code, fr, en, _ in expected:
+                page.click(f"text={library}")
+                names = page.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
+                assert "My exercise" in names and ("Canards" if lang == "fr" else "Duck dives") not in names and len(names) == 32, names
+                page.locator(".pile > button").nth(names.index(title(code, fr, en))).click()
+            data = page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            assert data["biblio"] == [mine], "Personal exercises do not change"
+            steps = data["seances"][-1]["ex"][1:]
+            year = {"fr": ("juillet", "février"), "en": ("July", "February")}[lang]
+            for step, (code, fr, en, timer) in zip(steps, expected, strict=True):
+                assert step["nom"] == title(code, fr, en)
+                assert year[code == "IE"] + " 2026" in step["lignes"][-1], step
+                assert (step["lignes"][0] in ("! Pas de lestage", "! No weights")) == (code != "IE" and step["cat"] == "Statique"), step
+            page.click("text=Copier le texte" if lang == "fr" else "text=Copy the text")
+            text = page.input_value("#tx").replace("start every", "start").split("\n## ")[2:]
+            timers = [next((l[2:] for l in block.split("\n") if l.startswith("> ")), None) for block in text]
+            words = lambda t: t if lang == "fr" or t is None else t.replace("libre", "free").replace("départ", "starts")
+            assert timers == [words(e[3]) for e in expected], timers
+
+        # The timer of the 400 m counts up, and its time stays on screen once stopped
+        page = local_page(browser, errors, clock=True)
+        page.goto(url)
+        paste(page, "# Swim | 12:00-13:00, dynamique\n## First | 5")
+        page.click("text=+ Exercice type")
+        page.click("text=Examen IE : 400 m palmes")
+        launch(page)
+        page.click("text=Étape suivante")
+        if os.environ.get("SHOTS"):
+            page.screenshot(path=os.environ["SHOTS"] + "/exam.png")
+        page.click("#go")
+        page.clock.run_for(65_000)
+        page.click("#go")
+        shown = page.inner_text("#temps")
+        page.clock.run_for(10_000)
+        assert shown == page.inner_text("#temps") and shown in ("1:05", "1:06"), shown
+        assert not errors, errors
+        browser.close()
+
+
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, get_ready, setup_time, live_screen, demo]
 
 
 def main():
