@@ -56,6 +56,87 @@ def ready(page, url=URL, lists=()):
     page.wait_for_timeout(300)
 
 
+def go_home(page):
+    """Back to the home page, from any page outside a running session."""
+    for _ in range(9):
+        if page.locator("#accueil").count():
+            return page
+        page.click("#onglets button >> nth=0" if page.locator("#onglets").count() else "text=/^‹ /")
+    raise AssertionError("The home page is not reached")
+
+
+def step_back(page):
+    """What the back link does. The pages of the tabs have none: the first tab leads home."""
+    page.click("#onglets button >> nth=0" if page.locator("#onglets").count() and not page.locator("text=/^‹ /").count() else "text=/^‹ /")
+
+
+def tab(page, number):
+    go_home(page).click(f"#onglets button >> nth={number}")
+    return page
+
+
+def open_library(page):
+    return tab(page, 1)
+
+
+def open_templates(page):
+    open_library(page).click("#choixbib button >> nth=1")
+
+
+def open_public(page):
+    open_library(page).click("#choixbib button >> nth=2")
+
+
+def open_settings(page):
+    return tab(page, 2)
+
+
+def open_setting(page, name):
+    open_settings(page).locator("button.rang", has_text=name).click()
+
+
+def choose(page, field, value):
+    """Change a setting, then go back to the home page."""
+    open_settings(page).select_option(field, value)
+    go_home(page)
+
+
+def paste_page(page):
+    new_session(go_home(page))
+    page.click("button:text-matches('^(Coller un texte|Paste a text)$')")
+
+
+def edit_row(row):
+    """Open a session of the list, then change it."""
+    page = row.page
+    row.locator("button").last.click()
+    page.click("#actions button:text-matches('^(Modifier|Edit)$')")
+
+
+def new_session(page):
+    """From the page of a cycle, or from the home page."""
+    button = page.locator("button:text-matches('^(Nouvelle séance|New session|Créer ma première séance|Create my first session)$')")
+    if not button.count():
+        go_home(page)
+    button.click()
+
+
+def signed_in(page, name):
+    page.wait_for_selector("#accueil, #reglages")
+    until(page, "name => JSON.parse(localStorage.getItem('bassin-2')).compte?.name === name", arg=name)
+
+
+def open_account(page, name):
+    signed_in(page, name)
+    open_settings(page).click(f"button:has-text(': {name}')")
+
+
+def open_admin(page, name):
+    """A page only the administrator has. Just after signing in, the server has not answered yet."""
+    until(page, "JSON.parse(localStorage.getItem('bassin-2')).compte?.admin === true")
+    open_setting(page, name)
+
+
 def sent(page):
     """Wait until everything on the phone has reached the server, however slow the machine is."""
     until(page, """() => {
@@ -117,9 +198,9 @@ def shared():
             context, a = phone()
             ready(a)
             assert not stored()["seances"] and not stored()["biblio"], "Provided templates are not copied"
-            a.fill("#moi", "Alice")
+            open_settings(a).fill("#moi", "Alice")
             a.locator("#moi").blur()
-            a.click("text=Nouvelle séance")
+            new_session(a)
             a.click("text=Apnée dynamique")
             a.click("text=Séance vide")
             assert "Introduction" in a.locator(".carte").first.inner_text()
@@ -135,7 +216,7 @@ def shared():
             a.reload()
             a.wait_for_timeout(1000)
             assert "Bord de bassin" in a.inner_text("h1"), "The page opens offline"
-            a.locator(".ligne >> text=Modifier").first.click()
+            edit_row(a.locator(".ligne").first)
             a.fill("#ti", "Changed offline")
             a.wait_for_timeout(2000)
             assert "Changed offline" not in [s["titre"] for s in stored()["seances"]]
@@ -144,7 +225,7 @@ def shared():
             sent(a)
             assert "Changed offline" in [s["titre"] for s in stored()["seances"]], "The change is sent later"
 
-            a.locator(".ligne >> text=Modifier").first.click()
+            edit_row(a.locator(".ligne").first)
             a.click("text=Imprimer, PDF ou Word")
             with a.expect_download() as download:
                 a.click("text=Télécharger en Word")
@@ -157,14 +238,14 @@ def shared():
             ready(english)
             assert english.inner_text("h1") == "Apnea Deck"
             assert any("Changed offline" in t for t in english.locator(".ligne").all_inner_texts()), "Sessions are shared across languages"
-            english.click("text=New session")
+            new_session(english)
             english.click("text=Static apnea")
             english.click("text=Empty session")
             english.click("text=Copy the text")
             assert ", static" in english.input_value("#tx")
-            english.click("text=‹ Back")
-            english.click("text=‹ Back")
-            english.click("text=Paste a text")
+            step_back(english)
+            step_back(english)
+            paste_page(english)
             english.fill("#imp", "# Pasted | 20:00-21:00, dynamic, instructor: Bob\n## Sets | 30\n! Watch\n> 4 starts 3:00 recovery 2:00\n## Hold | 20\n> 2 x 1:00 rest 1:00 buddies signal 0:15")
             english.click("text=Add")
             sent(english)
@@ -172,13 +253,13 @@ def shared():
             assert (pasted["disc"], pasted["enc"], pasted["fin"]) == ("dynamique", "Bob", "21:00")
             assert pasted["ex"][0]["ch"] == {"t": "departs", "n": 4, "dur": 180, "recup": 120}
             assert pasted["ex"][1]["ch"]["bin"] and pasted["ex"][1]["ch"]["sig"] == 15
-            english.click("text=‹ Back")
-            english.select_option("#langue", "fr")
+            step_back(english)
+            choose(english, "#langue", "fr")
             assert english.inner_text("h1") == "Bord de bassin"
 
             # Templates, without accounts: what one phone adds is shared with the others
             ready(a)
-            a.click("text=Nouvelle séance")
+            new_session(a)
             a.click("text=Apnée statique")
             assert a.locator("text=Demi-tours et hypercapnie").count() == 0, "Only templates of this discipline"
             a.click("text=Relaxation et statique")
@@ -192,13 +273,13 @@ def shared():
             assert [("enc" in m, m["titre"]) for m in stored()["modeles"]] == [(False, "My template")]
             assert "From a template" in [s["titre"] for s in stored()["seances"]]
             ready(b)
-            b.click("text=Voir les séances modèles")
+            open_templates(b)
             assert b.locator("text=My template").count() == 1
 
             # Choosing an exercise: everything first, filters on demand
             names = lambda: a.locator(".pile > button").evaluate_all("l => l.map(x => x.firstChild.textContent)")
             a.goto(URL)
-            a.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
+            edit_row(a.locator(".ligne", has_text="From a template"))
             for button, count in (("Tous", 63), ("Statique", 31), ("Dynamique", 40), ("Tous", 63)):
                 if button == "Tous" and a.locator(".trois").count() == 0:
                     a.click("text=+ Exercice type")
@@ -222,19 +303,22 @@ def shared():
             page.goto(URL)
             show = lambda data: (page.evaluate("d => localStorage.setItem('bassin-2', JSON.stringify(d))", data), page.reload())
             kept = lambda name: page.evaluate("n => JSON.parse(localStorage.getItem('bassin-2')).seances.find(s => s.titre === n)", name)
-            heads = lambda: page.locator("#accueil h3, #faites summary").all_inner_texts()
+            heads = lambda: page.locator("#accueil > h3, #faites summary").all_inner_texts()
             show(old)
             assert heads() == [] and page.locator(".ligne").count() == 2, "Without any date, the list stays simple"
-            page.locator(".ligne", has_text="undated").locator("text=Modifier").click()
+            edit_row(page.locator(".ligne", has_text="undated"))
             page.fill("#da", day(0))
             page.dispatch_event("#da", "change")
-            page.click("text=‹ Retour")
-            assert heads() == ["À venir", "Sans date"] and "Aujourd'hui" in page.locator(".ligne").first.inner_text()
+            step_back(page)
+            assert page.locator("#actions").count(), "Back to the page of the session"
+            step_back(page)
+            assert heads() == ["Sans date"] and "Aujourd'hui" in page.locator(".ligne").first.inner_text()
             old["seances"] += [session("later", date=day(9)), session("tomorrow", date=day(1)), session("missed", date=day(-3)),
                                session("bad", date="<img src=x>", faite=7), session("today", date=day(0))]
             show(old)
             assert heads() == ["À venir", "Date passée, à confirmer", "Sans date"]
-            titles = [t.split("\n")[0] for t in page.locator(".ligne").all_inner_texts()]
+            assert page.locator("#prochaine h3").inner_text() == "today", "The next one is in a frame"
+            titles = [t.removeprefix("Prochaine séance\n").split("\n")[0] for t in page.locator(".ligne").all_inner_texts()]
             assert titles == ["today", "tomorrow", "later", "missed", "undated", "other", "bad"], titles
 
             # Close to the start time, there is no warning, and nothing in its place
@@ -244,7 +328,7 @@ def shared():
                 page.dispatch_event("#pd", "change")
                 assert page.locator("text=Caler le début sur maintenant").count() == warning
                 assert "false" not in page.inner_text("#app")
-            page.click("text=‹ Retour")
+            step_back(page)
 
             def run(name, end):
                 page.locator(".ligne > button", has_text=name).first.click()
@@ -262,11 +346,11 @@ def shared():
             assert run("tomorrow", "Terminer sans bilan") == 1 and "faite" not in kept("tomorrow"), "A trial run does not count"
             assert heads() == ["À venir", "Sans date", "Faites (2)"]
             page.click("summary")
-            page.locator("#faites .ligne", has_text="today").locator("text=Modifier").click()
+            edit_row(page.locator("#faites .ligne", has_text="today"))
             page.click("text=Voir le bilan")
-            page.click("text=‹ Retour")
+            step_back(page)
             assert page.locator("#faites[open]").count() == 1, "The list stays open"
-            page.locator("#faites .ligne", has_text="missed").locator("text=Modifier").click()
+            edit_row(page.locator("#faites .ligne", has_text="missed"))
             page.click("text=Remettre à faire")
             assert "faite" not in kept("missed")
             page.click("text=Marquer comme faite")
@@ -276,26 +360,26 @@ def shared():
             page.wait_for_selector("text=Marquer comme faite")
             page.click("text=Imprimer, PDF ou Word")
             assert page.input_value("#xd") == day(5)
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Copier le texte")
             text = page.input_value("#tx")
             assert text.startswith(f"# missed | {day(5)}, 12:00-13:00"), text
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("button:text-is('Dupliquer')")
             assert page.input_value("#da") == "", "A copy has no date"
-            page.click("text=‹ Retour")
-            page.click("text=Coller un texte")
+            step_back(page)
+            paste_page(page)
             page.fill("#imp", text.replace("missed", "pasted"))
             page.click("button:text-is('Ajouter')")
             assert (kept("pasted")["date"], kept("pasted")["debut"], kept("pasted")["note"]) == (day(5), "12:00", "")
-            page.click("text=‹ Retour")
-            page.select_option("#langue", "en")
+            step_back(page)
+            choose(page, "#langue", "en")
             assert heads() == ["Upcoming", "No date", "Done (1)"]
             assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             if os.environ.get("SHOTS"):
-                page.select_option("#langue", "fr")
+                choose(page, "#langue", "fr")
                 page.screenshot(path=os.environ["SHOTS"] + "/home.png", full_page=True)
-                page.locator("#faites .ligne >> text=Modifier").first.click()
+                edit_row(page.locator("#faites .ligne").first)
                 page.screenshot(path=os.environ["SHOTS"] + "/edit.png")
             context.close()
 
@@ -305,7 +389,7 @@ def shared():
             page.on("pageerror", lambda e: errors.append(str(e)))
             page.route("**/api**", lambda route: route.abort())
             page.goto(URL)
-            page.click("text=Coller un texte")
+            paste_page(page)
             page.fill("#imp", "\n".join((
                 "# Series | 20:00-21:00, statique",
                 "## Pyramid | 20", "> 8 x 1:00 repos 1:30 1:15 1:00 0:45 0:45 0:30 0:30 signal 0:15",
@@ -371,19 +455,19 @@ def shared():
 
             edit("Extra")
             assert boxes() == [False, True] and values() == ["2:00", "1:00", "1:10"], "Values the timer never used are left out"
-            page.click("text=‹ Retour")
+            step_back(page)
             edit("Pairs")
             assert boxes() == [True, False] and values() == ["1:00", "1:00", "1:10", "1:20", "1:30"]
             save()
             assert timers()["Pairs"] == before["Pairs"]
             page.click("text=Copier le texte")
             assert "> 4 x 1:00 récup 1:00 1:10 1:20 1:30 binômes" in page.input_value("#tx")
-            page.click("text=‹ Retour")
+            step_back(page)
             if os.environ.get("SHOTS"):
                 edit("Pairs")
                 page.click("text=Même durée partout")
                 page.screenshot(path=os.environ["SHOTS"] + "/series.png", full_page=True)
-                page.click("text=‹ Retour")
+                step_back(page)
 
             # A new exercise: one duration and one recovery. The timer has no recovery after the last breath-hold
             page.click("text=+ Exercice libre")
@@ -394,9 +478,9 @@ def shared():
             save()
             assert (timers()["New"]["durs"], timers()["New"]["repos"]) == ([60], [60])
             assert not re.search(r"\brepos\b", page.inner_text("#app"), re.I)
-            page.click("text=‹ Retour")
-            page.select_option("#langue", "en")
-            page.locator(".ligne >> text=Edit").first.click()
+            step_back(page)
+            choose(page, "#langue", "en")
+            edit_row(page.locator(".ligne").first)
             page.locator(".carte", has_text="Pyramid").locator("text=Edit").click()
             assert names()[:2] == ["Breath-hold 1", "Recovery 1"]
             page.set_viewport_size({"width": 320, "height": 700})
@@ -417,18 +501,18 @@ def shared():
                 "Alone": ("> 1 x 40 m", {"t": "distances", "n": 1, "dists": [40], "inter": []}),
             }
             source = "# New timers | 12:00-13:00, dynamique\n" + "\n".join(f"## {name} | 9\n{line}" for name, (line, _) in lines.items())
-            page.click("text=Coller un texte")
+            paste_page(page)
             page.fill("#imp", source)
             page.click("button:text-is('Ajouter')")
             assert timers() == {name: timer for name, (_, timer) in lines.items()}, timers()
             page.click("text=Copier le texte")
             assert page.input_value("#tx").split("\n", 1)[1] == source.split("\n", 1)[1]
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Imprimer, PDF ou Word")
             sheet = page.inner_text("#fiche")
             for summary in ("4 x 25 / 50 / 50 / 75 m, départs après 0:10 / 0:20 / 0:30", "3 x 25 m, inspirations 6 / 1", "3 x 0:10, inspirations 6 / 5, signal"):
                 assert summary in sheet, sheet
-            page.click("text=‹ Retour")
+            step_back(page)
             for name in lines:
                 edit(name)
                 save()
@@ -469,11 +553,11 @@ def shared():
             edit("Still")
             page.select_option("#ty", "binomes")
             assert not page.locator("#en").is_visible() and not advice.is_visible(), "Alternating buddies: time only"
-            page.click("text=‹ Retour")
+            step_back(page)
 
             # The timers themselves
-            page.click("text=‹ Retour")
-            page.click("text=Coller un texte")
+            step_back(page)
+            paste_page(page)
             page.fill("#imp", source.replace("New timers", "Run"))
             page.click("button:text-is('Ajouter')")
             page.click("text=Lancer cette séance")
@@ -548,8 +632,8 @@ def shared():
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
             page.click("text=Incident non gardé, sûr ?")
-            page.select_option("#langue", "en")
-            page.click("text=Paste a text")
+            choose(page, "#langue", "en")
+            paste_page(page)
             for bad in ("2 x 0 m starts 1:00", "2 x 501 m starts 1:00", "2 x 25 m", "2 x 25 m breaths 11", "2 x 25 m breaths 0", "2 x 1:00 breaths", "2 x 1:00 breaths 6 buddies", "2 x 25 m starts abc"):
                 page.fill("#imp", f"# Bad | 20:00-21:00\n## Step | 5\n> {bad}")
                 page.click("button:text-is('Add')")
@@ -559,10 +643,10 @@ def shared():
             page.click("button:text-is('Add')")
             page.click("text=Copy the text")
             assert page.input_value("#tx").split("\n", 1)[1] == english.split("\n", 1)[1]
-            page.click("text=‹ Back")
+            step_back(page)
             page.locator(".carte", has_text="Counted").locator("text=Edit").click()
             assert page.locator("text=Calm breathing. Never hyperventilate.").is_visible() and "Breaths 1" in names()
-            page.click("text=‹ Back")
+            step_back(page)
             page.click("text=Run this session")
             page.click("text=Start the session")
             assert page.locator("text=Start only after the previous diver's OK sign, even if the timer beeps.").count() == 1
@@ -576,11 +660,11 @@ def shared():
             page.add_init_script(SLOW)
             title = lambda name: [s["titre"] for s in stored()["seances"]].count(name)
             ready(b)
-            b.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
+            edit_row(b.locator(".ligne", has_text="From a template"))
             b.fill("#no", "Changed on another phone")
             sent(b)
             page.goto(URL)
-            page.locator(".ligne", has_text="From a template").locator("text=Modifier").click()
+            edit_row(page.locator(".ligne", has_text="From a template"))
             page.fill("#ti", "Edited early")
             sent(page)
             assert page.input_value("#ti") == "Edited early" and page.locator("#accueil").count() == 0
@@ -593,7 +677,7 @@ def shared():
             page.route("**/api", lambda route: route.abort())
             page.goto(URL)
             page.wait_for_selector("text=Pas de connexion")
-            page.locator(".ligne", has_text="Edited again").locator("text=Modifier").click()
+            edit_row(page.locator(".ligne", has_text="Edited again"))
             page.fill("#ti", "Edited without network")
             page.wait_for_timeout(1800)
             assert title("Edited without network") == 0
@@ -601,7 +685,7 @@ def shared():
             page.evaluate("dispatchEvent(new Event('online'))")
             sent(page)
             assert title("Edited without network") == 1
-            page.click("text=‹ Retour")
+            go_home(page)
             page.wait_for_selector("text=Enregistré en ligne.")
             context.close()
 
@@ -618,7 +702,7 @@ def shared():
                 page.evaluate("d => localStorage.setItem('bassin-2', JSON.stringify(d))", old)
                 page.reload()
                 assert page.locator(".ligne").count() == 1, "Only the edited session is left"
-                page.click("text=Voir et définir mes exercices")
+                open_library(page)
                 assert page.locator(f"text={edited}").count() == (2 if lang == "fr" else 1)
                 assert page.locator(f"text={untouched}").count() == 1
                 kept = page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
@@ -663,7 +747,7 @@ def accounts():
                 return page.locator(".ligne").all_inner_texts()
 
             def create(page, title):
-                page.click("text=Nouvelle séance")
+                new_session(page)
                 page.click("text=Apnée statique")
                 page.click("text=Séance vide")
                 page.fill("#ti", title)
@@ -684,8 +768,8 @@ def accounts():
             david.goto(f"{url}/#code={code}")
             david.fill("#mdp-password", "david's password")
             david.click("text=Enregistrer")
-            david.click("text=Compte : david")
-            david.click("text=‹ Retour")
+            open_account(david, "david")
+            step_back(david)
             assert any("Shared before" in t for t in home(david)), "The administrator keeps what was shared"
             assert "#code" not in david.url
 
@@ -694,7 +778,7 @@ def accounts():
             bob.fill("#nom", "Bob")
             bob.fill("#mdp-password", "bob's password")
             bob.click("button[type=submit]")
-            bob.wait_for_selector("text=Compte : bob")
+            signed_in(bob, "bob")
             bob.wait_for_timeout(1500)
             assert not any("Shared before" in t for t in home(bob)), "It now belongs to the administrator"
             create(bob, "Bob's session")
@@ -702,7 +786,7 @@ def accounts():
 
             # Signed out by the server during offline work: nothing is lost, nothing goes elsewhere
             home(david)
-            david.locator(".ligne >> text=Modifier").first.click()
+            edit_row(david.locator(".ligne").first)
             context.set_offline(True)
             david.fill("#ti", "Changed offline")
             david.wait_for_timeout(2000)
@@ -721,7 +805,7 @@ def accounts():
             assert david.input_value("#nom") == "david"
             david.fill("#mdp-password", "david's password")
             david.click("button[type=submit]")
-            david.wait_for_selector("text=Compte : david")
+            signed_in(david, "david")
             sent(david)
 
             # A new phone receives the change
@@ -736,14 +820,14 @@ def accounts():
             other.click("button[type=submit]")
             other.wait_for_selector("text=Changed offline")
 
-            david.click("text=Compte : david")
+            open_account(david, "david")
             david.click("text=Gérer les comptes")
             david.click("text=Lien de mot de passe")
             assert "/#code=" in david.input_value("#tx")
             assert david.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
 
             # Bob shares a session. A malformed one, sent without the page, must not break the others
-            bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").click()
+            edit_row(bob.locator(".ligne", has_text="Bob's session"))
             bob.click("text=Rendre publique")
             bob.click("text=Visible par tous, sûr ?")
             bob.wait_for_selector("text=Séance publique :")
@@ -761,6 +845,7 @@ def accounts():
             }""")
             _, visitor = phone()
             home(visitor)
+            open_public(visitor)
             assert visitor.locator("text=par bob").count() == 2, "The malformed sessions are ignored"
             assert visitor.locator("img").count() == 0
             visitor.click("text=Bob's session")
@@ -776,6 +861,7 @@ def accounts():
             }""")
 
             home(david)
+            open_public(david)
             david.locator(".ligne", has_text="par bob").filter(has_text="Bob's session").locator("text=Dupliquer").click()
             assert david.input_value("#ti") == "Bob's session (copie)"
             assert david.locator("text=Séance privée").count() == 1, "The copy is private"
@@ -787,35 +873,38 @@ def accounts():
             david.context.set_offline(True)
             david.reload()
             david.wait_for_selector("#accueil")
+            open_public(david)
             assert david.locator("text=par bob").count() == 2, "Public sessions stay available offline"
             david.context.set_offline(False)
 
             # The administrator hides it, and its creator is told
             home(david)
+            open_public(david)
             david.click("text=Bob's session")
             david.click("text=Masquer pour les autres")
             david.click("button:text-is('Sûr ?')")
             david.wait_for_selector("text=masquée")
             _, visitor = phone()
             home(visitor)
+            open_public(visitor)
             assert visitor.locator("text=par bob").count() == 1, "Only the other session is left"
             home(bob)
-            bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").click()
+            edit_row(bob.locator(".ligne", has_text="Bob's session"))
             bob.wait_for_selector("text=Masquée par l'administrateur")
             home(bob)
             david.click(".ligne >> text=Bob's session")
             david.click("text=Afficher de nouveau")
-            david.wait_for_selector("#accueil")
+            david.wait_for_selector("#choixbib")
 
             # Templates: only the administrator offers them to everyone, and anyone can use them
             home(bob)
-            bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").click()
+            edit_row(bob.locator(".ligne", has_text="Bob's session"))
             bob.click("text=Enregistrer comme modèle")
             assert bob.locator("text=Proposer à tous").count() == 0
             bob.fill("#ti", "Bob's template")
             sent(bob)
             home(david)
-            david.click("text=Voir les séances modèles")
+            open_templates(david)
             assert david.locator("text=Bob's template").count() == 0
             david.click("text=Demi-tours et hypercapnie")
             david.click("text=Masquer pour tous")
@@ -829,7 +918,7 @@ def accounts():
             david.wait_for_selector("text=Ce modèle est proposé à tous.")
             sent(david)
             home(david)
-            david.click("text=Voir et définir mes exercices")
+            open_library(david)
             david.click("text=Canards")
             david.click("text=Copier dans les miens")
             david.fill("#nm", "David's exercise")
@@ -844,7 +933,7 @@ def accounts():
             context.set_offline(True)
             visitor.reload()
             visitor.wait_for_timeout(500)
-            visitor.click("text=Voir les séances modèles")
+            open_templates(visitor)
             assert visitor.locator("text=Demi-tours et hypercapnie").count() == 0, "Hidden by the administrator"
             assert visitor.locator("text=Bob's template").count() == 0
             visitor.click("text=David's template")
@@ -866,25 +955,26 @@ def accounts():
             page.add_init_script(SLOW)
             context.add_cookies(bob_cookies)
             page.goto(url)
-            page.locator(".ligne", has_text="David's version").locator("text=Modifier").click()
+            edit_row(page.locator(".ligne", has_text="David's version"))
             page.fill("#ti", "Edited by David")
             page.wait_for_timeout(4000)
             assert not any("Edited by David" in t for t in home(bob))
             assert "Edited by David" in page.evaluate("localStorage.getItem('bassin-2')"), "Kept on the phone"
             context.add_cookies(david_cookies)
             page.goto(url)
-            page.locator(".ligne", has_text="Edited by David").locator("text=Modifier").click()
+            edit_row(page.locator(".ligne", has_text="Edited by David"))
             sent(page)
             assert any("Edited by David" in t for t in home(david))
             context.close()
 
             # Signing out removes the sessions from the phone
             home(bob)
-            bob.click("text=Compte : bob")
+            open_account(bob, "bob")
             bob.click("button:text-is('Se déconnecter')")
             bob.wait_for_selector("text=Sans compte, tout reste sur ce téléphone.")
             home(bob)
             assert bob.locator(".ligne", has_text="Bob's session").locator("text=Modifier").count() == 0
+            open_public(bob)
             assert bob.locator("text=par bob").count() == 2, "Only what he made public is still visible"
 
             # Accounts turned off: the phone does not send private sessions to everyone
@@ -937,11 +1027,11 @@ def mails():
             david.goto(f"{url}/#code={code}")
             david.fill("#mdp-password", "david's password")
             david.click("text=Enregistrer")
-            david.click("text=Compte : david")
+            open_account(david, "david")
             david.click("text=Gérer les comptes")
             david.click("text=Envoyer un e-mail d'essai")
             david.wait_for_selector("text=Ajoutez et confirmez d'abord votre adresse")
-            david.click("text=‹ Retour")
+            step_back(david)
             david.click("button:text-is('Adresse e-mail')")
             david.fill("#mel", "david@example.org")
             david.fill("#mdp-current", "david's password")
@@ -979,7 +1069,7 @@ def mails():
             phone_without.wait_for_selector("text=Compte créé.")
             mail.next()
             ready(david, url)
-            david.click("text=Compte : david")
+            open_account(david, "david")
             david.click("text=Gérer les comptes")
             david.locator(".carte", has_text="eve").locator("text=Activer").click()
             david.wait_for_selector("text=prévenez la personne vous-même")
@@ -1008,7 +1098,7 @@ def mails():
             assert follow(bob)[1] == "Choose a new Apnea Deck password"
             bob.fill("#mdp-password", "bob's new password")
             bob.click("text=Save")
-            bob.click("text=Account: bob")
+            open_account(bob, "bob")
             bob.click("button:text-is('E-mail address')")
             bob.wait_for_selector(".mel:text-is('bob@example.org')")
             bob.click("text=Delete my address")
@@ -1019,7 +1109,7 @@ def mails():
             mail.secret = "changed"
             david.click("text=Envoyer un e-mail d'essai")
             david.wait_for_selector("text=L'envoi a échoué.")
-            david.click("text=‹ Retour")
+            step_back(david)
             david.click("text=Gérer les comptes")
             david.wait_for_selector("text=Le dernier e-mail n'est pas parti.")
             david.locator(".carte", has_text="bob").locator("text=Lien de mot de passe").click()
@@ -1057,7 +1147,7 @@ def identity_provider():
 
             def manage(page):
                 ready(page, url)
-                page.click("text=Compte : david")
+                open_account(page, "david")
                 page.click("text=Gérer les comptes")
 
             # The administrator signs in with a password, then links the account
@@ -1067,7 +1157,7 @@ def identity_provider():
             david.goto(f"{url}/#code={code}")
             david.fill("#mdp-password", "david's password")
             david.click("text=Enregistrer")
-            david.click("text=Compte : david")
+            open_account(david, "david")
             shot(david, "account")
             david.click("text=Relier à Authentik")
             david.fill("#mdp-current", "wrong password")
@@ -1108,7 +1198,7 @@ def identity_provider():
             david.wait_for_selector(".carte:has-text('bob') >> text=Désactiver")
             shot(david, "manage")
             bob_signs_in()
-            bob.click("text=Account: bob")
+            open_account(bob, "bob")
             assert bob.locator("text=Change the password").count() == 0, "There is none to change"
             bob.click("text=Unlink from Authentik")
             bob.wait_for_selector("text=Ask the administrator for a password link first")
@@ -1116,8 +1206,8 @@ def identity_provider():
 
             # Signed in, the phone works without a network and without the provider
             bob.context.set_offline(True)
-            bob.click("text=‹ Back")
-            bob.click("text=New session")
+            step_back(bob)
+            new_session(bob)
             bob.locator("button", has_text="tatic").first.click()
             bob.click("text=Empty session")
             bob.fill("#ti", "Offline")
@@ -1139,7 +1229,7 @@ def identity_provider():
             david.click("text=Réactiver")
             david.wait_for_selector(".carte:has-text('bob') >> text=Désactiver")
             bob_signs_in()
-            bob.wait_for_selector("text=Account: bob")
+            signed_in(bob, "bob")
 
             # The person gives up at the provider, then the administrator removes the link
             provider.person = None
@@ -1148,7 +1238,7 @@ def identity_provider():
             visitor.click("text=Se connecter")
             visitor.click("text=Continuer avec Authentik")
             visitor.wait_for_selector("text=La connexion avec Authentik n'a pas abouti. Réessayez, ou utilisez votre mot de passe.")
-            david.click("text=‹ Retour")
+            step_back(david)
             david.click("text=Ne plus relier à Authentik")
             david.click("button:text-is('Sûr ?')")
             david.wait_for_selector("button:text-is('Relier à Authentik')")
@@ -1198,7 +1288,7 @@ def estimates():
 > 3 x 1:00 inspirations 6 4
 ## Free | 5
 > libre"""
-            page.click("text=Coller un texte")
+            paste_page(page)
             page.fill("#imp", source)
             page.click("button:text-is('Ajouter')")
             session = lambda: stored(page)["seances"][-1]
@@ -1244,7 +1334,7 @@ def estimates():
             page.click("text=Copier le texte")
             text = page.input_value("#tx")
             assert text == source.replace("1 ligne ", "2 lignes ").replace("en 0:25", "en 0:30"), text
-            page.click("text=‹ Retour")
+            step_back(page)
             if os.environ.get("SHOTS"):
                 page.screenshot(path=os.environ["SHOTS"] + "/estimate-session.png", full_page=True)
             page.fill("#pr", "0")
@@ -1267,7 +1357,7 @@ def estimates():
             edit = lambda name: card(name).locator("text=Modifier").click()
             edit("Sign")
             assert "Indiquez le nombre de participants" in form() and "Durée estimée" not in form()
-            page.click("text=‹ Retour")
+            step_back(page)
             page.fill("#np", "16")
             edit("Sign")
             assert page.input_value("#su") == "ok" and "Durée estimée : 9:42" in form(), form()
@@ -1298,16 +1388,16 @@ def estimates():
             assert "Durée estimée : 7:30" in form() and "participants" not in form()
             page.select_option("#ty", "libre")
             assert "Durée estimée" not in form()
-            page.click("text=‹ Retour")
+            step_back(page)
 
             # The safety reminder follows the start rule, and the timer never shows the estimate
             page.click("text=Imprimer, PDF ou Word")
             assert "1 x 50 m, 30 s d'écart entre nageurs" in page.inner_text("#fiche")
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Enregistrer comme modèle")
             assert not {"nageurs", "couloirs", "t25"} & set(stored(page)["modeles"][-1]) and page.locator("#np").count() == 0
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
+            step_back(page)
+            step_back(page)
             page.locator(".ligne > button", has_text="Estimates").first.click()
             page.click("text=Démarrer la séance")
             sign, gap = "Ne partir qu'après le signe OK du précédent, même si le chrono sonne.", "Sécurité par le précédent, 30 s d'écart entre nageurs."
@@ -1318,8 +1408,8 @@ def estimates():
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
             page.click("button:text-is('Confirmer')")
-            page.select_option("#langue", "en")
-            page.click("text=Paste a text")
+            choose(page, "#langue", "en")
+            paste_page(page)
             for bad in ("1 x 50 m gap 0:00", "1 x 50 m gap abc", "2 x 1:00 recovery 1:00 gap 0:30", "4 starts 3:00 gap 0:30"):
                 page.fill("#imp", f"# Bad | 20:00-21:00\n## Step | 5\n> {bad}")
                 page.click("button:text-is('Add')")
@@ -1331,7 +1421,7 @@ def estimates():
             assert "Estimated duration: 4:04" in page.inner_text("#app"), page.inner_text("#app")
             page.click("text=Copy the text")
             assert page.input_value("#tx") == english
-            page.click("text=‹ Back")
+            step_back(page)
             page.click("text=+ Saved exercise")
             page.click("button:has-text('8 x 25 m, counted breaths')")
             assert session()["ex"][-1]["ch"] == {"t": "distances", "n": 8, "dists": [25], "insp": [6, 5, 4, 3, 4, 5, 6], "ecart": 10}
@@ -1376,7 +1466,7 @@ def levels():
             page = phone()
             ready(page, url)
             assert "Objectifs par niveau" not in text(page)
-            page.click("text=Coller un texte")
+            paste_page(page)
             page.fill("#imp", "# Levels | 12:00-13:00, dynamique, niveaux tous\n## Step | 5\n> 2 x 1:00 récup 0:30")
             page.click("button:text-is('Ajouter')")
             session = lambda: stored(page)["seances"][-1]
@@ -1385,7 +1475,7 @@ def levels():
             assert safety not in text(page)
             page.click("text=Imprimer, PDF ou Word")
             assert safety not in page.inner_text("#fiche")
-            page.click("text=‹ Retour")
+            step_back(page)
             for code, goals in {
                 "AEL": ["Distance : 25 m", "Statique : 1:30", "Profondeur : 10 m"],
                 "AP": ["Distance : 50 m", "Série : 4 x 25 m, départ toutes les 1:15", "Statique : 2:00"],
@@ -1424,11 +1514,11 @@ def levels():
                 document = word.read("word/document.xml").decode()
             ElementTree.fromstring(document)
             assert "Objectifs AP" in document and safety in document
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Copier le texte")
             french = page.input_value("#tx")
             assert ", niveaux AP IE, niveaux tous" in french, french
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Enregistrer comme modèle")
             assert stored(page)["modeles"][-1]["niv"] == ["IE", "AP"]
             page.click("text=Créer une séance")
@@ -1437,7 +1527,7 @@ def levels():
             # The longest provided sessions still print on two pages with a level
             for kind in ("statique", "dynamique"):
                 page.goto(url)
-                page.click("text=Nouvelle séance")
+                new_session(page)
                 page.click(f"text=Apnée {kind}")
                 page.locator(".pile button", has_text="min d'exercices").last.click()
                 page.locator(".niv label:text-is('ACEL')").click()
@@ -1446,8 +1536,8 @@ def levels():
                 assert pages == 2, (kind, pages)
             page.goto(url)
             page.locator(".ligne > button", has_text="Levels").last.click()
-            page.click("text=‹ Retour")
-            page.locator(".ligne", has_text="Levels").last.locator("text=Modifier").click()
+            step_back(page)
+            edit_row(page.locator(".ligne", has_text="Levels").last)
 
             # During the session: closed at first, under the timer, which keeps running
             page.click("text=Lancer cette séance")
@@ -1471,8 +1561,8 @@ def levels():
             page.click("button:text-is('Confirmer')")
 
             # English, and a text in either language
-            page.select_option("#langue", "en")
-            page.click("text=Paste a text")
+            choose(page, "#langue", "en")
+            paste_page(page)
             page.fill("#imp", french)
             page.click("button:text-is('Add')")
             assert (session()["niv"], session()["note"]) == (["AP", "IE"], "niveaux tous"), session()
@@ -1495,7 +1585,7 @@ def levels():
             admin.goto(f"{url}/#code={code}")
             admin.fill("#mdp-password", "david's password")
             admin.click("text=Enregistrer")
-            admin.click("button:text-is('Objectifs par niveau')")
+            open_admin(admin, "Objectifs par niveau")
             card = lambda code: admin.locator(".carte", has=admin.locator(f"h3:text-is('{code}')"))
             assert safety in text(admin) and card("AP").locator("text=Revenir aux valeurs FFESSM").count() == 0
             card("IE").locator("text=Modifier").click()
@@ -1528,7 +1618,7 @@ def levels():
             assert "Objectifs par niveau" not in text(visitor)
             visitor.route("**/api**", lambda route: route.abort())
             visitor.reload()
-            visitor.click("text=Coller un texte")
+            paste_page(visitor)
             visitor.fill("#imp", "# Visitor | 12:00-13:00, dynamique, niveaux AC AEEL IE\n## Step | 5")
             visitor.click("button:text-is('Ajouter')")
             assert stored(visitor)["seances"][-1]["niv"] == ["AC", "AEEL", "IE"]
@@ -1547,8 +1637,8 @@ def levels():
             card("AC").locator("text=Masquer pour tous").wait_for()
 
             # A public session shows its goals
-            admin.click("text=‹ Retour")
-            admin.click("text=Coller un texte")
+            step_back(admin)
+            paste_page(admin)
             admin.fill("#imp", "# Shared | 12:00-13:00, dynamique, niveaux ACEL\n## Step | 5")
             admin.click("button:text-is('Ajouter')")
             admin.click("text=Rendre publique")
@@ -1556,6 +1646,7 @@ def levels():
             sent(admin)
             visitor.unroute("**/api**")
             ready(visitor, url, ("/api/public", "/api/templates"))
+            open_public(visitor)
             visitor.locator(".ligne > button", has_text="Shared").click()
             assert "Objectifs ACEL" in text(visitor) and "Profondeur : 20 m" in text(visitor) and safety in text(visitor)
 
@@ -1598,7 +1689,7 @@ def goals_text():
 
             def edit(name):
                 admin.goto(url)
-                admin.locator(".ligne", has=admin.locator("button", has_text=re.compile(rf"^{name}(?! \()"))).first.locator("text=Modifier").click()
+                edit_row(admin.locator(".ligne", has=admin.locator("button", has_text=re.compile(rf"^{name}(?! \()"))).first)
 
             def sheet(page, expected):
                 """The same text when printing, in the PDF and in the Word file. The safety page keeps its two lines."""
@@ -1615,17 +1706,17 @@ def goals_text():
                     assert not expected or expected in content, (expected, content)
                     assert expected == provided or provided not in content
                 assert len(texts) == 2 and len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True))) == 2
-                page.click("text=‹ Retour")
+                step_back(page)
 
             admin = phone()
             admin.goto(f"{url}/#code={code}")
             admin.fill("#mdp-password", "david's password")
             admin.click("text=Enregistrer")
-            admin.click("button:text-is('Objectifs par niveau')")
-            admin.click("text=‹ Retour")
+            open_admin(admin, "Objectifs par niveau")
+            step_back(admin)
             for name in ("Old", "Mine", "Empty"):
                 paste(admin, f"# {name} | 20:00-21:00, dynamique, niveaux AP\n## Step | 5")
-                admin.click("text=‹ Retour")
+                step_back(admin)
 
             # Never changed: the text of before, and nothing stored. No level, no text and no button
             edit("Old")
@@ -1645,7 +1736,7 @@ def goals_text():
             admin.fill("#av", "  Viser la technique.\nJamais seul. ")
             mine = "Viser la technique. Jamais seul."
             assert session("Mine")["avis"] == mine and "avis" not in session("Old")
-            admin.click("text=‹ Retour")
+            step_back(admin)
             assert under(admin) == [mine]
             sheet(admin, mine)
 
@@ -1671,18 +1762,18 @@ def goals_text():
             edit("Mine")
             admin.click("text=Modifier ce texte")
             admin.fill("#av", "Jamais seul 🐟")
-            admin.click("text=‹ Retour")
+            step_back(admin)
             admin.click("text=Imprimer, PDF ou Word")
             admin.click("button:text-is('Télécharger en PDF')")
             assert "🐟" in admin.inner_text(".page")
-            admin.click("text=‹ Retour")
+            step_back(admin)
             admin.click("text=Modifier ce texte")
             admin.fill("#av", ("Objectif du jour " * 20)[:200].strip())
-            admin.click("text=‹ Retour")
+            step_back(admin)
             sheet(admin, ("Objectif du jour " * 20)[:200].strip())
             admin.click("text=Modifier ce texte")
             admin.fill("#av", "W" * 200)
-            admin.click("text=‹ Retour")
+            step_back(admin)
             assert admin.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             admin.click("text=Modifier ce texte")
             admin.click("text=Revenir au texte par défaut")
@@ -1694,16 +1785,16 @@ def goals_text():
             edit("Empty")
             admin.click("text=Modifier ce texte")
             admin.fill("#av", " ")
-            admin.click("text=‹ Retour")
+            step_back(admin)
             assert session("Empty")["avis"] == "" and under(admin) == []
             sheet(admin, "")
             admin.click("text=Modifier ce texte")
             assert admin.input_value("#av") == ""
-            admin.click("text=‹ Retour")
+            step_back(admin)
 
             # Default text, in both languages: followed by the sessions that were not changed
             admin.goto(url)
-            admin.click("button:text-is('Objectifs par niveau')")
+            open_admin(admin, "Objectifs par niveau")
             card = admin.locator(".carte", has=admin.locator("h3:text-is('Texte sous les objectifs')"))
             assert provided in card.inner_text() and provided_en in card.inner_text()
             card.locator("text=Modifier").click()
@@ -1730,19 +1821,20 @@ def goals_text():
             ready(visitor, url, ("/api/public", "/api/templates"))
             visitor.route("**/api**", lambda route: route.abort())
             visitor.reload()
+            open_public(visitor)
             visitor.locator(".ligne > button", has_text="Mine").click()
             assert under(visitor) == [mine]
-            visitor.click("text=‹ Retour")
+            step_back(visitor)
             paste(visitor, "# Visitor | 12:00-13:00, dynamique, niveaux AP\n## Step | 5")
             assert under(visitor) == ["Nouveau défaut. Jamais seul."]
-            visitor.click("text=‹ Retour")
-            visitor.select_option("#langue", "en")
-            visitor.locator(".ligne", has_text="Visitor").first.locator("text=Edit").click()
+            step_back(visitor)
+            choose(visitor, "#langue", "en")
+            edit_row(visitor.locator(".ligne", has_text="Visitor").first)
             assert under(visitor) == [] and visitor.locator("text=Edit this text").count() == 1
 
             # The provided text again
             admin.goto(url)
-            admin.click("button:text-is('Objectifs par niveau')")
+            open_admin(admin, "Objectifs par niveau")
             card.locator("text=Modifier").click()
             admin.click("text=Revenir au texte fourni")
             admin.click("text=Sûr ?")
@@ -1779,7 +1871,7 @@ def printing():
                 source = f"# {name} | 20:00-21:30, " + ("dynamique" if fr else "dynamic") + (f", {'niveaux' if fr else 'levels'} {levels}" if levels else "")
                 for i in range(steps):
                     source += f"\n## Exercise number {i + 1} | 5\n! Safety {i + 1}" + "".join(f"\nInstruction {i + 1}.{j + 1}." for j in range(lines))
-                page.click("text=Coller un texte" if fr else "text=Paste a text")
+                paste_page(page)
                 page.fill("#imp", source)
                 page.click("button:text-is('Ajouter')" if fr else "button:text-is('Add')")
                 page.click("text=Imprimer, PDF ou Word" if fr else "text=Print, PDF or Word")
@@ -1893,12 +1985,12 @@ def sheet_details():
             assert "certains caractères : 🐬." in page.inner_text("[role=status] .alerte")
             assert "🐬" in page.inner_text("#fiche")
             # The title of the page comes back, and an empty title gives the type of session
-            page.click("text=‹ Retour")
+            step_back(page)
             assert page.title() == "Bord de bassin"
             page.fill("#ti", "🐬")
             page.click("text=Imprimer, PDF ou Word")
             assert page.title() == "2027-01-05-Seance-statique", page.title()
-            page.click("text=‹ Retour")
+            step_back(page)
             page.fill("#ti", "Œufs & apnée / été")
             page.click("text=Imprimer, PDF ou Word")
             assert page.title() == "2027-01-05-OEufs-apnee-ete", page.title()
@@ -1959,15 +2051,16 @@ def safety_page():
             admin.goto(f"{url}/#code={code}")
             admin.fill("#mdp-password", "david's password")
             admin.click("text=Enregistrer")
-            admin.click("button:text-is('Page sécurité')")
-            admin.click("text=‹ Retour")
+            open_admin(admin, "Page sécurité")
+            step_back(admin)
             for name in ("Old", "Mine"):
                 paste(admin, f"# {name} | 20:00-21:00, statique\n## Step | 5")
-                admin.click("text=‹ Retour")
+                step_back(admin)
             session = lambda name: next(s for s in db(admin)["seances"] if s["titre"] == name)
 
             def edit(name):
-                admin.locator(".ligne", has_text=name).first.locator("text=Modifier").click()
+                go_home(admin)
+                edit_row(admin.locator(".ligne", has_text=name).first)
 
             # Nothing changed: the texts of before, and the line that is always printed
             edit("Mine")
@@ -1997,14 +2090,14 @@ def safety_page():
                     "notes": ["Ligne 3 réservée", "Matériel : planches"], "probleme": ["Sortir de l'eau", alert]}
             assert session("Mine")["secu"] == mine and "secu" not in session("Old")
             shot(admin, "safety-session")
-            admin.click("text=‹ Retour")
+            step_back(admin)
             changed = [list(row) for row in provided]
             changed[0][2], changed[2][2] = "Vérifier la bouteille", "Respiration calme|Pas d'hyperventilation"
             changed[5][2], changed[6][2] = f"Sortir de l'eau|{alert}", "Ligne 3 réservée|Matériel : planches"
             assert rows(admin) == changed, rows(admin)
             assert files(admin, always, alert, "Vérifier la bouteille", "Ligne 3 réservée", "Matériel : planches") == (2, 2)
             shot(admin, "safety-sheet")
-            admin.click("text=‹ Retour")
+            step_back(admin)
 
             # Kept in a copy, a template, a session made from it, and a debrief
             admin.click("button:text-is('Dupliquer')")
@@ -2018,7 +2111,7 @@ def safety_page():
             store(admin, "db.cours = null")
 
             # Default texts, in both languages: followed by the fields that were not changed
-            admin.click("button:text-is('Page sécurité')")
+            open_admin(admin, "Page sécurité")
             admin.fill("#sc-fr-pendant", "Remonter dès que besoin")
             admin.fill("#sc-fr-avant", "Nouveau texte")
             admin.fill("#sc-fr-sortie", "")
@@ -2027,15 +2120,14 @@ def safety_page():
             admin.locator("text=Textes enregistrés.").wait_for()
             assert admin.input_value("#sc-fr-sortie").startswith("Appui, ")
             shot(admin, "safety-admin")
-            admin.click("text=‹ Retour")
+            step_back(admin)
             edit("Old")
             admin.click("text=Imprimer, PDF ou Word")
             followed = [list(row) for row in provided]
             followed[2][2], followed[3][2] = "Nouveau texte", "Remonter dès que besoin"
             assert rows(admin) == followed, rows(admin)
-            admin.click("text=‹ Retour")
-            admin.click("text=‹ Retour")
-            admin.locator(".ligne", has=admin.locator("button", has_text=re.compile("^Mine(?! \\()"))).first.locator("text=Modifier").click()
+            go_home(admin)
+            edit_row(admin.locator(".ligne", has=admin.locator("button", has_text=re.compile("^Mine(?! \\()"))).first)
             admin.click("text=Rendre publique")
             admin.click("text=Visible par tous, sûr ?")
             sent(admin)
@@ -2046,13 +2138,14 @@ def safety_page():
             assert not visitor.locator("button:text-is('Page sécurité')").count()
             visitor.route("**/api**", lambda route: route.abort())
             visitor.reload()
+            open_public(visitor)
             visitor.locator(".ligne > button", has_text="Mine").click()
             visitor.click("text=Imprimer, PDF ou Word")
             changed[3][2] = "Remonter dès que besoin"
             assert rows(visitor) == changed, rows(visitor)
             assert not visitor.locator("text=Modifier la page sécurité").count()
             store(visitor, "db.lang = 'en'")
-            visitor.click("text=Paste a text")
+            paste_page(visitor)
             visitor.fill("#imp", "# English | 20:00-21:00, static\n## Step | 5")
             visitor.click("button:text-is('Add')")
             visitor.click("text=Print, PDF or Word")
@@ -2064,7 +2157,7 @@ def safety_page():
             admin.click("button:text-is('Page sécurité')")
             for key in ("avant", "pendant", "sortie"):
                 admin.fill(f"#se-{key}", "\n".join(f"{key} {i}" for i in range(30)))
-            admin.click("text=‹ Retour")
+            step_back(admin)
             admin.click("text=Imprimer, PDF ou Word")
             assert "La page sécurité dépasse une page." in admin.inner_text("[role=status] .alerte")
             assert not admin.locator("text=Les exercices ne tiennent pas").count()
@@ -2077,17 +2170,17 @@ def safety_page():
             sent(admin)
 
             # Provided texts again
-            admin.click("text=‹ Retour")
-            admin.click("text=‹ Retour")
-            admin.click("text=‹ Retour")
-            admin.click("button:text-is('Page sécurité')")
+            step_back(admin)
+            step_back(admin)
+            step_back(admin)
+            open_admin(admin, "Page sécurité")
             admin.click("text=Revenir aux textes fournis")
             admin.click("text=Sûr ?")
             admin.locator("text=Textes enregistrés.").wait_for()
             assert admin.input_value("#sc-fr-avant") == "Pas d'hyperventilation" and admin.input_value("#sc-en-notes") == ""
             # An export keeps the texts, and unexpected values are dropped
-            admin.click("text=‹ Retour")
-            admin.click("button:text-is('Mes données')")
+            step_back(admin)
+            open_setting(admin, "Mes données")
             exported = json.loads(Path(download(admin, "Exporter mes données").path()).read_text())
             assert next(s for s in exported["seances"] if s["titre"] == "Mine (copie)")["secu"] == mine
             odd = {"id": "odd", "titre": "Odd", "debut": "20:00", "fin": "21:00", "ex": [],
@@ -2121,7 +2214,7 @@ def local_page(browser, errors, clock=False, **options):
 
 
 def paste(page, source):
-    page.click("text=Coller un texte")
+    paste_page(page)
     page.fill("#imp", source)
     page.click("button:text-is('Ajouter')")
 
@@ -2184,8 +2277,8 @@ def running_timer():
             page.locator(".carte.avenir >> text=+5").first.click()
             page.click("text=+ Ajouter un exercice après celui-ci")
             assert near(seconds("#mtemps"), 25), "Still visible while choosing an exercise"
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
+            step_back(page)
+            step_back(page)
             assert near(seconds(), 25) and page.inner_text("#go") == "Pause"
 
             # Reload: paused, at the same place, whatever the time spent closed
@@ -2314,7 +2407,7 @@ def incidents():
             clock = lambda: page.evaluate("new Date().toTimeString().slice(0, 5)")
             def home():
                 while not page.locator("#accueil").count():
-                    page.click("text=‹ Retour")
+                    step_back(page)
             def start():
                 home()
                 # Sessions already done are folded
@@ -2361,7 +2454,7 @@ def incidents():
             page.click("text=Copier le bilan")
             copied = page.locator("textarea").first.input_value()
             assert "\n".join(expected) in copied, copied
-            page.click("text=‹ Retour")
+            step_back(page)
 
             # A mistake is removed, with a confirmation
             page.click(".incident >> nth=1 >> text=Retirer")
@@ -2377,7 +2470,8 @@ def incidents():
             home()
             page.click("text=Reprendre")
             page.click("text=Enregistrer le bilan")
-            page.locator("#accueil .pile button", has_text="Pool").last.click()
+            page.click("#bilans > summary")
+            page.locator("#bilans button", has_text="Pool").last.click()
             assert lines() == [expected[0], expected[2]]
             for _ in range(2):
                 page.click(".incident >> nth=0 >> text=Retirer")
@@ -2395,7 +2489,7 @@ def incidents():
             report()
             page.reload()
             finish()
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Abandonner")
             page.click("text=Incident non gardé, sûr ?")
             assert db()["cours"] is None
@@ -2409,7 +2503,7 @@ def incidents():
 
             english = local_page(browser, errors, locale="en-GB")
             english.goto(url)
-            english.click("text=Paste a text")
+            paste_page(english)
             english.fill("#imp", "# Pool | 12:00-13:00, static\n## Game | 10")
             english.click("button:text-is('Add')")
             english.click("text=Run this session")
@@ -2443,17 +2537,17 @@ def dark_display():
             page.goto(url)
             background = lambda: page.evaluate("getComputedStyle(document.body).backgroundColor")
             LIGHT, DARK = "rgb(255, 255, 255)", "rgb(0, 0, 0)"
-            assert page.input_value("#vue") == "auto" and background() == DARK, "Like the phone by default"
-            page.select_option("#vue", "")
+            assert open_settings(page).input_value("#vue") == "auto" and background() == DARK, "Like the phone by default"
+            choose(page, "#vue", "")
             page.reload()
-            assert page.input_value("#vue") == "" and background() == LIGHT, "Light is kept when chosen, even if the phone is dark"
+            assert open_settings(page).input_value("#vue") == "" and background() == LIGHT, "Light is kept when chosen, even if the phone is dark"
             # Android browsers can darken a light page by themselves: "canvas" shows the colour really painted
             phone = page.context.new_cdp_session(page)
             phone.send("Emulation.setAutoDarkModeOverride", {"enabled": True})
             painted = page.evaluate("() => { const d = document.body.appendChild(document.createElement('div')); d.style.backgroundColor = 'canvas'; const c = getComputedStyle(d).backgroundColor; d.remove(); return c }")
             assert painted == LIGHT, ("The browser must not darken the light display", painted)
             phone.send("Emulation.setAutoDarkModeOverride", {"enabled": False})
-            page.select_option("#vue", "auto")
+            choose(page, "#vue", "auto")
             assert background() == DARK
             page.emulate_media(color_scheme="light")
             until(page, "() => getComputedStyle(document.body).backgroundColor === 'rgb(255, 255, 255)'")
@@ -2467,7 +2561,7 @@ Calm
             look = lambda i: page.evaluate("i => { const l = []; for (const e of document.querySelectorAll(i + ',' + i + ' *')) { const s = getComputedStyle(e); l.push(s.color + s.backgroundColor + s.borderTopColor) } return l }", i)
             page.click("text=Imprimer, PDF ou Word")
             sheet = look("#fiche")
-            page.click("text=‹ Retour")
+            step_back(page)
             launch(page)
             page.click("text=Incident")
             incident = look("#urgence")
@@ -2512,7 +2606,7 @@ Calm
             page.click("text=Enregistrer le bilan")
             readable("home")
             page.click("summary")
-            page.locator(".ligne >> text=Modifier").first.click()
+            edit_row(page.locator(".ligne").first)
             readable("session")
             page.click("text=Imprimer, PDF ou Word")
             readable("print page")
@@ -2520,24 +2614,24 @@ Calm
             page.emulate_media(media="print")
             assert background() == LIGHT
             page.emulate_media(media="screen")
-            page.click("text=‹ Retour")
+            step_back(page)
             page.locator(".carte >> text=Modifier").last.click()
             readable("exercise")
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
-            page.click("text=Voir et définir mes exercices")
+            step_back(page)
+            step_back(page)
+            open_library(page)
             readable("library")
-            page.click("text=‹ Retour")
-            page.click("text=Voir les séances modèles")
+            step_back(page)
+            open_templates(page)
             page.locator(".pile button").first.click()
             readable("template")
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
-            page.click("text=Mode d'emploi")
+            step_back(page)
+            step_back(page)
+            open_setting(page, "Mode d'emploi")
             readable("help")
-            page.click("text=‹ Retour")
-            page.select_option("#langue", "en")
-            page.select_option("#vue", label="Light")
+            step_back(page)
+            choose(page, "#langue", "en")
+            choose(page, "#vue", "")
             assert background() == LIGHT
             assert not errors, errors
             browser.close()
@@ -2598,9 +2692,9 @@ def voice():
             page.fill("#vx0", "20")
             page.fill("#vx1", "")
             assert db()["modeles"][-1]["voix"]["reste"] == [20] and db()["seances"][-1]["voix"]["reste"] == [30, 10]
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
-            page.locator(".ligne >> text=Modifier").last.click()
+            step_back(page)
+            step_back(page)
+            edit_row(page.locator(".ligne").last)
 
             launch(page)
             said()
@@ -2654,8 +2748,8 @@ def voice():
             page.click("text=Sûr ?")
             page.click("text=Enregistrer le bilan")
             assert "muet" not in db()["bilans"][-1]
-            page.select_option("#langue", "en")
-            page.click("text=Paste a text")
+            choose(page, "#langue", "en")
+            paste_page(page)
             page.fill("#imp", "# S | 12:00-13:00, static\n## Sets | 10\n> 2 x 1:00 recovery 0:20")
             page.click("button:text-is('Add')")
             page.click("text=Voice announcements")
@@ -2694,7 +2788,7 @@ def cycles():
             a = phone()
             db = lambda page=a: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
             names = lambda page=a: page.locator(".carte h3").all_inner_texts()
-            home = lambda page=a: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            home = lambda page=a: go_home(page)
             for title, kind in (("One", "statique"), ("Two", "dynamique"), ("Three", "statique")):
                 paste(a, f"# {title} | 12:00-13:00, {kind}\n## Step | 5")
                 home()
@@ -2708,11 +2802,11 @@ def cycles():
                 a.click("text=Ajouter une séance")
                 a.click(f".pile button:has-text('{title}')")
             # A session made in the cycle, then back to it
-            a.click("text=Nouvelle séance")
+            new_session(a)
             a.click("text=Apnée dynamique")
             a.click("text=Séance vide")
             a.fill("#ti", "Made here")
-            a.click("text=‹ Retour")
+            step_back(a)
             assert names()[-3:] == ["One", "Two", "Made here"] and a.inner_text("#avance") == "0 séances faites sur 3", names()
             a.click("[aria-label='Monter Made here']")
             assert names()[-3:] == ["One", "Made here", "Two"]
@@ -2720,10 +2814,12 @@ def cycles():
             # Progress comes from the sessions themselves
             a.locator(".carte", has_text="One").locator("text=Modifier").click()
             a.click("text=Marquer comme faite")
-            a.click("text=‹ Retour")
+            step_back(a)
             assert a.inner_text("#avance") == "1 séance faite sur 3" and a.locator("text=Prochaine : Made here").count()
             home()
-            assert "cycle « Six weeks »" in a.locator(".ligne", has_text="Two").inner_text()
+            a.locator(".ligne > button", has_text="Two").click()
+            assert "Cycle « Six weeks »" in a.inner_text("#cycle")
+            home()
             assert not [s for s in db()["seances"] if "cycle" in json.dumps(s).lower()], "A session does not know its cycle"
 
             # One cycle at most for each session
@@ -2770,18 +2866,20 @@ def cycles():
                 ready(page, url)
                 sent(page)
                 ready(page, url)
-                assert "cycle « Nouveau cycle »" in page.locator(".ligne", has_text="Three").inner_text()
+                page.locator(".ligne > button", has_text="Three").click()
+                assert "Cycle « Nouveau cycle »" in page.inner_text("#cycle")
+                home(page)
             # From an open session, without editing it: print, save as a template, duplicate
             before = db()["seances"]
             shown = lambda: a.locator("#actions button").all_inner_texts()
             open_one = lambda: a.locator(".ligne > button", has_text="One").first.click()
             open_one()
-            assert shown() == ["Imprimer, PDF ou Word", "Enregistrer comme modèle", "Dupliquer"]
+            assert shown() == ["Modifier", "Imprimer, PDF ou Word", "Enregistrer comme modèle", "Dupliquer"]
             a.fill("#pd", "12:10")
             a.dispatch_event("#pd", "change")
             a.click("#actions >> text=Imprimer, PDF ou Word")
             assert a.locator("text=Télécharger en PDF").count()
-            a.click("text=‹ Retour")
+            step_back(a)
             a.click("#actions >> text=Enregistrer comme modèle")
             assert db()["modeles"][-1]["titre"] == "One" and "enc" not in db()["modeles"][-1] and db()["seances"] == before
             home()
@@ -2819,7 +2917,7 @@ def earlier_versions():
             page.on("pageerror", lambda e: errors.append(str(e)))
             ready(page, url)
             db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
-            home = lambda: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            home = lambda: go_home(page)
             def confirm(text):
                 page.click(f"button:text-is('{text}')")
                 page.click("text=Sûr ?")
@@ -2860,7 +2958,7 @@ def earlier_versions():
             page.wait_for_selector("#ct")
             assert page.input_value("#ct") == "Cycle A"
             home()
-            page.click("text=Voir et définir mes exercices")
+            open_library(page)
             page.click("text=+ Nouvel exercice type")
             page.fill("#nm", "Mine")
             page.click("text=Enregistrer")
@@ -2881,12 +2979,12 @@ def earlier_versions():
                 for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
             ready(page, url)
             sent(page)
-            page.click("button:text-is('Supprimés récemment')")
+            open_setting(page, "Supprimés récemment")
             until(page, "() => document.querySelectorAll('.carte').length === 5")
-            page.click("text=‹ Retour")
+            step_back(page)
 
             # Nothing is restored when the server does not answer
-            page.click("button:text-is('Supprimés récemment')")
+            open_setting(page, "Supprimés récemment")
             page.wait_for_selector(".carte")
             page.route("**/api/seances/**", lambda route: route.abort())
             row = page.locator(".carte", has_text="Séance, ")
@@ -2897,7 +2995,7 @@ def earlier_versions():
             page.unroute("**/api/seances/**")
             for kind in before:
                 home()
-                page.click("button:text-is('Supprimés récemment')")
+                open_setting(page, "Supprimés récemment")
                 page.wait_for_selector(".carte")
                 page.locator(".carte button").last.click()
                 page.locator(".carte button").last.click()
@@ -2908,7 +3006,7 @@ def earlier_versions():
 
             # Not without a network, nor during a session
             page.click("summary")
-            page.locator(".ligne >> text=Modifier").first.click()
+            edit_row(page.locator(".ligne").first)
             page.context.set_offline(True)
             page.click("text=Versions précédentes")
             until(page, "() => document.body.innerText.includes('Il faut du réseau pour voir les versions précédentes.')")
@@ -2939,17 +3037,17 @@ def export_import():
             KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
             db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
             kept = lambda page: {kind: db(page)[kind] for kind in KINDS}
-            home = lambda page: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            home = go_home
             def export(page):
                 home(page)
-                page.click("button:text-is('Mes données')")
+                open_setting(page, "Mes données")
                 with page.expect_download() as download:
                     page.click("text=Exporter mes données")
                 assert re.fullmatch(r"apnea-deck-\d{4}-\d\d-\d\d\.json", download.value.suggested_filename)
                 return Path(download.value.path()).read_text()
             def choose(page, content):
                 home(page)
-                page.click("button:text-is('Mes données')")
+                open_setting(page, "Mes données")
                 page.set_input_files("#fic", {"name": "x.json", "mimeType": "application/json", "buffer": content.encode() if isinstance(content, str) else content})
                 until(page, "() => document.querySelector('[role=status] p')")
                 return page.locator("[role=status] p").first.inner_text()
@@ -2975,7 +3073,7 @@ Calm
             a.click("text=Visible par tous, sûr ?")
             a.click("text=Enregistrer comme modèle")
             home(a)
-            a.click("text=Voir et définir mes exercices")
+            open_library(a)
             a.click("text=+ Nouvel exercice type")
             a.fill("#nm", "Mine")
             a.click("text=Enregistrer")
@@ -3036,7 +3134,7 @@ Calm
             assert all(back[kind][0]["id"] == full[kind][0]["id"] for kind in KINDS)
 
             # What differs arrives as a copy, once
-            a.locator(".ligne >> text=Modifier").first.click()
+            edit_row(a.locator(".ligne").first)
             a.fill("#ti", "Changed here")
             sent(a)
             assert choose(a, content) == "0 nouveaux, 4 identiques, 1 ajoutés en copie"
@@ -3091,7 +3189,7 @@ Calm
             ready(c, url)
             assert choose(c, content).startswith("5 nouveaux")
             c.click("text=Importer >> nth=-1")
-            b.locator(".ligne >> text=Modifier").first.click()
+            edit_row(b.locator(".ligne").first)
             b.fill("#ti", "Changed by b")
             sent(b)
             c.click("text=Se connecter")
@@ -3151,7 +3249,7 @@ Rest""")
             assert lines() == ["4 x 50 m", "! Watch the diver", "! Never alone", "! Stay close"]
             edit()
             assert fields() == ("4 x 50 m", "Watch the diver\nNever alone\nStay close")
-            page.click("text=‹ Retour")
+            step_back(page)
             edit("Plain")
             assert fields() == ("Rest", "")
             page.fill("#ls", "Hold the edge")
@@ -3161,17 +3259,17 @@ Rest""")
             # The pasted format does not change, and the timer shows the safety lines in red
             page.click("text=Copier le texte")
             assert "4 x 50 m\n! Watch the diver\n! Never alone\n! Stay close" in page.input_value("#tx")
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
-            page.select_option("#langue", "en")
-            page.locator(".ligne >> text=Edit").first.click()
+            step_back(page)
+            step_back(page)
+            choose(page, "#langue", "en")
+            edit_row(page.locator(".ligne").first)
             page.locator(".carte", has_text="Swim").locator("text=Edit").click()
             assert page.get_by_label("Instructions, one per line", exact=True).input_value() == "4 x 50 m"
             assert page.get_by_label("Safety instructions, one per line").input_value() == "Watch the diver\nNever alone\nStay close"
-            page.click("text=‹ Back")
-            page.click("text=‹ Back")
-            page.select_option("#langue", "fr")
-            page.locator(".ligne >> text=Modifier").first.click()
+            step_back(page)
+            step_back(page)
+            choose(page, "#langue", "fr")
+            edit_row(page.locator(".ligne").first)
             launch(page)
             assert page.locator(".corps li.s").all_inner_texts() == ["Watch the diver", "Never alone", "Stay close"]
             assert page.locator(".corps li:not(.s)").first.inner_text() == "4 x 50 m"
@@ -3209,10 +3307,10 @@ def get_ready():
             assert [ch(i).get("avant") for i in range(9)] == [30, 10, 10, 10, 10, 10, 600, 45, None]
             page.click("text=Copier le texte")
             assert page.input_value("#tx") == source
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Imprimer, PDF ou Word")
             assert "puis 0:30 de récupération, préparation 0:30" in page.inner_text("#fiche")
-            page.click("text=‹ Retour")
+            step_back(page)
 
             # In the form: the sentence follows the start rule
             only = "Le bip ne concerne que le premier nageur. Les suivants partent "
@@ -3233,7 +3331,7 @@ def get_ready():
             for kind in ("pause", ""):
                 page.select_option("#ty", kind)
                 assert page.locator("#avant").count() == 0, "No delay before a countdown"
-            page.click("text=‹ Retour")
+            step_back(page)
 
             # The delay: a choice, or another value, and it counts in the durations
             edit(3)
@@ -3284,7 +3382,7 @@ def get_ready():
             save()
             edit(7)
             assert page.input_value("#avant") == "autre" and page.input_value(other) == "0:45"
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Annonces vocales")
             launch(page)
             page.evaluate("said.splice(0)")
@@ -3369,8 +3467,8 @@ def get_ready():
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
             page.click("text=Incident non gardé, sûr ?")
-            page.select_option("#langue", "en")
-            page.click("text=Paste a text")
+            choose(page, "#langue", "en")
+            paste_page(page)
             for bad in ("pause 5:00 ready 0:10", "free ready 0:00", "free ready 10:01", "free ready x"):
                 page.fill("#imp", f"# Bad | 20:00-21:00\n## Step | 5\n> {bad}")
                 page.click("button:text-is('Add')")
@@ -3380,7 +3478,7 @@ def get_ready():
             page.click("button:text-is('Add')")
             page.click("text=Copy the text")
             assert page.input_value("#tx") == english
-            page.click("text=‹ Back")
+            step_back(page)
             page.click("text=Run this session")
             page.click("text=Start the session")
             assert "The beep is only for the first diver. The others start 30 s apart, without a beep." in text()
@@ -3442,14 +3540,15 @@ def setup_time():
             total = lambda: int(re.search(r"exercices : (\d+) min", text()).group(1))
             card = lambda name: page.locator(".carte", has=page.locator(f"h3:text-is('{name}')"))
             cards = lambda: [re.sub(r" min.*", "", x) for x in page.locator(".carte > div > small").all_inner_texts()]
-            back = lambda: page.click("text=‹ Retour")
+            back = lambda: step_back(page)
             last = lambda: db(page)["seances"][-1]
-            assert "44 min d'exercices" in row("todo").inner_text()
             page.click("#faites > summary")
-            assert "42 min d'exercices" in row("done").inner_text(), "Nothing is added to a session already done"
+            edit_row(row("done"))
+            assert total() == 42, "Nothing is added to a session already done"
+            go_home(page)
 
             # Session page and exercise form
-            row("todo").locator("text=Modifier").click()
+            edit_row(row("todo"))
             assert cards() == ["5", "22", "12", "5"] and total() == 44
             assert "22 min (exercice 20, mise en place 2), Statique, avec chrono" in card("Timer").inner_text()
             assert card("Intro").locator("small").first.inner_text() == "5 min, Autre"
@@ -3525,7 +3624,7 @@ def setup_time():
             back()
 
             # Provided content: the templates still fit their 90 minutes
-            page.click("text=Voir les séances modèles")
+            open_templates(page)
             assert "Dynamique, 90 min d'exercices" in text() and "Statique, 87 min d'exercices" in text(), text()
             page.locator(".pile button", has_text="90 min d'exercices").first.click()
             page.click("text=Créer une séance")
@@ -3534,7 +3633,7 @@ def setup_time():
 
             # A session done before: its copy is converted, and so is the session itself once it has to be done again
             page.evaluate("document.getElementById('faites').open = true")
-            row("done").locator("text=Modifier").click()
+            edit_row(row("done"))
             assert total() == 42 and page.locator("#me").count() == 0
             page.click("text=Copier le texte")
             assert "## Timer | 20 | mise en place 2\n" in page.input_value("#tx")
@@ -3543,12 +3642,13 @@ def setup_time():
             assert total() == 44
             back()
             page.evaluate("document.getElementById('faites').open = true")
-            page.locator("#faites .ligne >> text=Modifier").click()
+            edit_row(page.locator("#faites .ligne").first)
             page.click("text=Remettre à faire")
             back()
             assert minutes(db(page)["seances"], "done") == [5, 20, 10, 5]
 
             # Sheet, times, session in progress
+            go_home(page)
             row("five").locator("button").first.click()
             page.fill("#pd", "12:00")
             assert "12:05 à 12:32" in text() and "27 min (exercice 22, mise en place 5)" in text()
@@ -3577,11 +3677,12 @@ def setup_time():
             page.click("text=Terminer")
             assert "Prévu 27 min" in text()
             page.click("text=Enregistrer le bilan")
-            page.locator(".pile button", has_text="five").last.click()
+            page.click("#bilans > summary")
+            page.locator("#bilans button", has_text="five").click()
             page.click("text=En faire une nouvelle séance")
             assert [e["min"] for e in last()["ex"]] == [5, 10, 22, 10, 5] and last()["prep"] == 5 and total() == 67, last()
             back()
-            page.locator(".pile button", has_text="Old debrief").last.click()
+            page.locator("#bilans button", has_text="Old debrief").click()
             page.click("text=En faire une nouvelle séance")
             assert [e["min"] for e in last()["ex"]] == [10] and total() == 12, "12 minutes were spent, setup included"
             back()
@@ -3590,11 +3691,11 @@ def setup_time():
             other = local_page(browser, errors)
             other.goto(url)
             file = lambda items: {"name": "old.json", "mimeType": "application/json", "buffer": json.dumps({"app": "apnea-deck", "format": 1, **items}).encode()}
-            other.click("button:text-is('Mes données')")
+            open_setting(other, "Mes données")
             other.set_input_files("#fic", file(old))
             other.click("button:text-is('Importer')")
             assert minutes(db(other)["seances"], "todo") == [5, 20, 10, 5] and minutes(db(other)["seances"], "done") == [5, 22, 10, 5]
-            other.click("button:text-is('Mes données')")
+            open_setting(other, "Mes données")
             other.set_input_files("#fic", file(old))
             other.wait_for_selector("text=0 nouveaux, 7 identiques, 0 ajoutés en copie")
             exported = json.loads(Path(download(other, "Exporter mes données").path()).read_text())
@@ -3606,11 +3707,12 @@ def setup_time():
                 const d = JSON.parse(localStorage.getItem("bassin-2")); d.lang = "en"; localStorage.setItem("bassin-2", JSON.stringify(d)) }""",
                 [[{"by": "a", "session": session("before")}, {"by": "a", "session": {**session("after", prep=4), "net": 1}}], {"items": [{"kind": "modeles", "item": session("offered")}, {"kind": "biblio", "item": {**step("Given", "Statique", 22, sets), "pour": "statique"}}, {"kind": "biblio", "item": {**step("Kept", "Statique", 22, sets), "pour": "statique", "net": 1, "mep": 3}}]}])
             other.reload()
+            open_public(other)
             assert "44 min of exercises" in row2(other, "before") and "50 min of exercises" in row2(other, "after")
             other.click(".ligne button:has-text('after')")
             assert "26 min (exercise 22, setup 4), Static" in other.inner_text("#app")
-            other.click("text=‹ Back")
-            other.click("text=View and edit my exercises")
+            step_back(other)
+            open_library(other)
             assert "22 min (exercise 20, setup 2)" in other.locator(".pile button", has_text="Given").inner_text() and "25 min (exercise 22, setup 3)" in other.locator(".pile button", has_text="Kept").inner_text()
             other.click("text=+ New saved exercise")
             assert "Without the setup, which the app adds." in other.inner_text("#app") and "Empty: the value of the session, or 0 for “Other” and “Recovery”." in other.inner_text("#app")
@@ -3619,8 +3721,8 @@ def setup_time():
             other.select_option("#ca", "Statique")
             other.click("button:text-is('Save')")
             assert (db(other)["biblio"][-1]["min"], db(other)["biblio"][-1]["net"]) == (22, 1), "A new exercise is not converted"
-            other.click("text=‹ Back")
-            other.locator(".ligne", has_text="todo").locator("text=Edit").click()
+            step_back(other)
+            edit_row(other.locator(".ligne", has_text="todo"))
             for end, color in (("12:50", "rgb(255, 212, 0)"), ("12:30", "rgb(168, 13, 38)")):
                 other.fill("#fi", end)
                 assert other.evaluate("getComputedStyle(document.getElementById('marge')).backgroundColor") == color
@@ -3643,7 +3745,7 @@ def setup_time():
             assert online()["seances"] == old["seances"][:1], "The conversion alone sends nothing"
             # What an earlier version of the app left on the second phone, with the old text as its last exchange
             b.evaluate("""s => { const d = JSON.parse(localStorage.getItem("bassin-2")); d.seances = [s]; d.sync["seances/todo"] = JSON.stringify(s); localStorage.setItem("bassin-2", JSON.stringify(d)) }""", old["seances"][0])
-            a.locator(".ligne >> text=Modifier").first.click()
+            edit_row(a.locator(".ligne").first)
             a.fill("#ti", "Changed")
             sent(a)
             ready(b, url)
@@ -3689,11 +3791,12 @@ def demo():
 
             errors, requests = [], []
             data = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
-            instructor = lambda page: page.input_value("#moi")
+            instructor = lambda page: data(page)["moi"]
 
             def change(page, name="Changed"):
-                page.fill("#moi", name)
+                open_settings(page).fill("#moi", name)
                 page.press("#moi", "Tab")
+                go_home(page)
                 assert instructor(page) == name
 
             def at(page, moment):
@@ -3712,29 +3815,30 @@ def demo():
                 assert missing not in home, missing
             before = data(page)
             assert [s["date"] for s in before["seances"]] == ["2027-06-03", "2027-06-13", "2027-06-20"]
-            page.click("button:has-text('June 2027')")
+            page.click("#bilans > summary")
+            page.click("#bilans button:has-text('June 2027')")
             assert "3 breath-holds instead of 4, to keep time for feedback." in page.input_value("textarea >> nth=0")
             assert page.locator("text=Earlier versions").count() == 0
-            page.click("text=‹ Back")
+            step_back(page)
             page.click("button:has-text('Turns and hypercapnia')")
             page.click("text=Print, PDF or Word")
             with page.expect_download() as download:
                 page.click("text=Download as PDF")
             assert "2027-06-13" in download.value.suggested_filename
             page.goto(url)
-            page.select_option("#langue", "fr")
+            choose(page, "#langue", "fr")
             assert "Jamais d'apnée dans l'eau sans surveillance directe." in page.inner_text("#demo")
 
             # By hand, after a confirmation
             page.evaluate("localStorage.setItem('other', '1')")
-            page.select_option("#vue", "sombre")
+            choose(page, "#vue", "sombre")
             change(page)
             page.click("text=Réinitialiser la démo")
             assert instructor(page) == "Changed"
             page.click("text=Effacer vos changements, sûr ?")
             assert instructor(page) == "Demo instructor" and "Reset demo" in page.inner_text("#demo")
             assert page.evaluate("[localStorage.getItem('other'), localStorage.getItem('bassin-affichage')]") == ["1", None]
-            assert page.input_value("#vue") == "auto"
+            assert open_settings(page).input_value("#vue") == "auto"
             page.context.close()
 
             # 1 am in Paris, in summer and in winter, on the nights when the clocks change, and from another time zone
@@ -3865,9 +3969,9 @@ In pairs""")
             assert db()["modeles"][-1]["bips"] == 10 and page.input_value("#bips") == "10"
             page.select_option("#bips", "5")
             assert db()["modeles"][-1]["bips"] == 5 and db()["seances"][-1]["bips"] == 10, "The copy does not touch the original"
-            page.click("text=‹ Retour")
-            page.click("text=‹ Retour")
-            page.locator(".ligne >> text=Modifier").last.click()
+            step_back(page)
+            step_back(page)
+            edit_row(page.locator(".ligne").last)
             launch(page)
             assert db()["cours"]["bips"] == 10
 
@@ -3957,7 +4061,7 @@ In pairs""")
             # An unknown value counts as none: the beeps are those of before
             page.evaluate("""() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.cours = null; d.lang = 'fr'; d.seances[0].bips = 7; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
             page.reload()
-            page.locator(".ligne >> text=Modifier").last.click()
+            edit_row(page.locator(".ligne").last)
             assert page.input_value("#bips") == "3"
             launch(page)
             assert "bips" not in db()["cours"]
@@ -3995,8 +4099,8 @@ def cycle_of_session():
             page.goto(f"{url}/#code={code}")
             page.fill("#mdp-password", "alice's password")
             page.click("text=Enregistrer")
-            page.wait_for_selector("text=Compte : alice")
-            home = lambda: [page.click("text=‹ Retour") for _ in range(9) if not page.locator("#accueil").count()]
+            signed_in(page, "alice")
+            home = lambda: go_home(page)
             steps = "".join(f"\n## Step {i} | 5\nEasy\n! Watcher" for i in range(6))
             for title in ("One", "Two", "Alone"):
                 paste(page, f"# {title} | 12:00-13:00, statique{steps}")
@@ -4023,7 +4127,7 @@ def cycle_of_session():
             page.fill("#cb", "Longer sets")
             page.click("[aria-label='Monter Two']")
             home()
-            row("Two").locator("text=Modifier").click()
+            edit_row(row("Two"))
             line = "Cycle « Six weeks », séance 1 sur 2"
             assert page.inner_text("#cycle").split("\n")[0] == line and "Objectif du cycle : Longer sets" in page.inner_text("#cycle")
             page.click("#cycle button")
@@ -4050,7 +4154,7 @@ def cycle_of_session():
             assert page.is_checked("#xc") and sheet() == [True] * 5
             page.uncheck("#xc")
             assert sheet() == [False] * 5
-            page.click("text=‹ Retour")
+            step_back(page)
             page.click("text=Imprimer, PDF ou Word")
             assert page.is_checked("#xc"), "Checked again each time"
             home()
@@ -4071,7 +4175,7 @@ def cycle_of_session():
             home()
 
             # Public session: its owner sees the cycle, a visitor and another account do not
-            row("Two").locator("text=Modifier").click()
+            edit_row(row("Two"))
             page.click("text=Rendre publique")
             page.click("text=Visible par tous, sûr ?")
             assert page.locator("#cycle").count()
@@ -4081,10 +4185,11 @@ def cycle_of_session():
             other.fill("#nom", "bob")
             other.fill("#mdp-password", "bob's password")
             other.click("button[type=submit]")
-            other.wait_for_selector("text=Compte : bob")
+            signed_in(other, "bob")
             ready(other, url, ("/api/public", "/api/templates"))
             for reader in (visitor, other):
                 hidden = lambda: not reader.locator("#cycle, #xc").count() and "six weeks" not in reader.inner_text("body").lower()
+                open_public(reader)
                 reader.locator(".ligne", has_text="Two").locator("button").first.click()
                 for button in ("Imprimer, PDF ou Word", "‹ Retour", "Lancer cette séance", "Imprimer, PDF ou Word"):
                     assert hidden()
@@ -4096,13 +4201,14 @@ def cycle_of_session():
                 assert "Two" in reader.evaluate("fetch('/api/public').then(r => r.text())")
             # Nor in the copy made by this account
             ready(other, url, ("/api/public", "/api/templates"))
+            open_public(other)
             other.locator(".ligne", has_text="Two").locator("text=Dupliquer").click()
             assert other.input_value("#ti") == "Two (copie)" and hidden()
 
             # English, without a network
             page.context.set_offline(True)
             home()
-            page.select_option("#langue", "en")
+            choose(page, "#langue", "en")
             row("Two").locator("button").first.click()
             assert page.inner_text("#cycle").split() == "Cycle “Six weeks”, session 1 of 2 Goal of the cycle: Longer sets".split(), page.inner_text("#cycle")
             page.click("text=Print, PDF or Word")
@@ -4157,7 +4263,7 @@ def exam_tests():
             folded = lambda: page.locator("details.fed > summary").all_inner_texts()
             lines = lambda *counts: [(f"Épreuves {f} ({n})" if lang == "fr" else f"{f} tests ({n})") for f, n in zip(("FFESSM", "AIDA", "PADI", "CMAS", "Molchanovs"), counts)]
             paste_button, add, library = (("Coller un texte", "Ajouter", "+ Exercice type") if lang == "fr" else ("Paste a text", "Add", "+ Saved exercise"))
-            page.click(f"text={paste_button}")
+            paste_page(page)
             page.fill("#imp", "# Exam | 12:00-15:00, " + ("dynamique" if lang == "fr" else "dynamic") + "\n## First | 5")
             page.click(f"button:text-is('{add}')")
             for code, fr, en, _ in expected:
@@ -4195,7 +4301,7 @@ def exam_tests():
             assert timers == [words(e[3]) for e in expected], timers
             # Library: numbers follow the filters, and a line stays open after looking at an exercise
             page.goto(url)
-            page.click("text=Voir et définir mes exercices" if lang == "fr" else "text=View and edit my exercises")
+            open_library(page)
             page.click("button:text-is('" + ("Statique" if lang == "fr" else "Static") + "')")
             assert folded() == lines(7, 3, 3, 4, 4), folded()
             page.click("button:text-is('" + ("Dynamique" if lang == "fr" else "Dynamic") + "')")
@@ -4249,7 +4355,7 @@ def provided_exercises():
 
             def library(page):
                 ready(page, url, ("/api/templates",))
-                page.click("text=Voir et définir mes exercices")
+                open_library(page)
 
             def button(page, name):
                 return page.locator(f"button:text-is('{name}')")
@@ -4268,7 +4374,7 @@ def provided_exercises():
             david.goto(f"{url}/#code={code}")
             david.fill("#mdp-password", "david's password")
             david.click("text=Enregistrer")
-            david.wait_for_selector("text=Compte : david")
+            signed_in(david, "david")
             ready(bob, url)
             bob.evaluate("""() => fetch("/api/account/register", {method: "POST", body: JSON.stringify({name: "bob", password: "bob's password", lang: "fr"}),
                 headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}})""")
@@ -4295,7 +4401,7 @@ def provided_exercises():
             david.wait_for_selector("#verif >> text=Another one")
             assert offered(david, "type-6") is None
             david.click("text=Confirmer ces consignes de sécurité")
-            david.wait_for_selector("h2:text-is('Exercices types')")
+            david.wait_for_selector("h2:text-is('Bibliothèque')")
             assert "modifié" in david.locator("button", has_text="Planche").first.inner_text()
             # Without the network, nothing is lost
             david.click("text=Planche")
@@ -4318,7 +4424,7 @@ def provided_exercises():
             visitor.context.set_offline(False)
             visitor.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.lang = 'en'; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
             ready(visitor, url, ("/api/templates",))
-            visitor.click("text=View and edit my exercises")
+            open_library(visitor)
             visitor.click("text=Kickboard")
             assert "Another one" in visitor.inner_text("#app")
 
@@ -4346,10 +4452,10 @@ def provided_exercises():
             updated()
             shot(david, "compare")
             ready(visitor, url, ("/api/templates",))
-            visitor.click("text=View and edit my exercises")
+            open_library(visitor)
             assert visitor.locator("#changes").count() == 0
             david.click("text=Garder ma version")
-            david.wait_for_selector("h2:text-is('Exercices types')")
+            david.wait_for_selector("h2:text-is('Bibliothèque')")
             assert david.locator("#changes").count() == 0 and offered(david, "type-6")["fr"]["nom"] == "Planche"
             updated()
             david.click("text=Reprendre le texte fourni")
@@ -4360,7 +4466,7 @@ def provided_exercises():
             david.click("text=Examen AIDA 2 : 45 m")
             david.click("text=Revenir au texte fourni")
             button(david, "Sûr ?").click()
-            david.wait_for_selector("h2:text-is('Exercices types')")
+            david.wait_for_selector("h2:text-is('Bibliothèque')")
             assert offered(david, "type-33") is offered(david, "type-34") is None
 
             # Delete and restore. The introduction stays, and its changed version starts the empty sessions
@@ -4372,7 +4478,7 @@ def provided_exercises():
             assert david.locator(".pile > button", has_text="Canards").count() == 0
             shot(david, "deleted")
             ready(visitor, url, ("/api/templates",))
-            visitor.click("text=View and edit my exercises")
+            open_library(visitor)
             assert visitor.locator("text=Duck dives").count() == 0 and visitor.locator("text=Deleted").count() == 0
             david.click("text=Rétablir pour tous")
             david.wait_for_selector(".pile > button:has-text('Canards')")
@@ -4381,14 +4487,14 @@ def provided_exercises():
             david.click("text=Modifier pour tous")
             david.fill("#li-fr", "Bienvenue")
             button(david, "Enregistrer").click()
-            david.wait_for_selector("h2:text-is('Exercices types')")
+            david.wait_for_selector("h2:text-is('Bibliothèque')")
             # An old phone may still have its own copy, never changed: it does not take the place of the new one
             bob.goto("about:blank")
             bob.goto(url)
             bob.evaluate("""() => { const d = JSON.parse(localStorage.getItem('bassin-2')); d.biblio.push({id: "type-1", nom: "Introduction", cat: "Autre", min: 5,
                 lignes: ["Objectif de la séance", "! Aucune hyperventilation", "! Sortir avant est toujours permis"], ch: null}); localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
             ready(bob, url, ("/api/templates",))
-            bob.click("text=Nouvelle séance")
+            new_session(bob)
             bob.click("text=Apnée statique")
             bob.click("text=Séance vide")
             assert db(bob)["seances"][-1]["ex"][0]["lignes"] == ["Bienvenue", "! Aucune hyperventilation", "! Sortir avant est toujours permis"]
@@ -4400,7 +4506,7 @@ def provided_exercises():
                 localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
             ready(bob, url)
             before = db(bob)["seances"]
-            bob.locator(".ligne", has_text="Publique").locator("text=Modifier").click()
+            edit_row(bob.locator(".ligne", has_text="Publique"))
             assert bob.locator("text=Copier dans les communs").count() == 0
             bob.click("text=Copier dans mes exercices types")
             bob.wait_for_selector("text=Copié dans vos exercices types.")
@@ -4411,7 +4517,7 @@ def provided_exercises():
             sent(bob)
             ready(bob, url)
             bob.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
-            bob.locator(".ligne", has_text="Ancienne").locator("text=Modifier").click()
+            edit_row(bob.locator(".ligne", has_text="Ancienne"))
             bob.click("text=Copier dans mes exercices types")
             copied = db(bob)["biblio"][-1]
             assert copied["nom"] == "Vieux" and copied["net"] == 1 and copied["min"] < 10, "The setup is no longer in the duration"
@@ -4419,9 +4525,11 @@ def provided_exercises():
 
             # From someone else's public session: nothing without an account, and the administrator can offer it to everyone
             ready(visitor, url, ("/api/public",))
+            open_public(visitor)
             visitor.click(".ligne >> text=Publique")
             assert visitor.locator("text=Copy to").count() == 0
             ready(david, url, ("/api/public",))
+            open_public(david)
             david.click(".ligne >> text=Publique")
             shot(david, "session")
             david.click("text=Copier dans mes exercices types")
@@ -4435,7 +4543,7 @@ def provided_exercises():
             assert [("commun" in e, e["nom"]) for e in db(david)["biblio"]] == [(False, "Nouveau"), (True, "Partagé")]
             sent(david)
             ready(visitor, url, ("/api/templates",))
-            visitor.click("text=View and edit my exercises")
+            open_library(visitor)
             assert visitor.locator("text=Partagé").count() == 1
             assert not errors, errors
             browser.close()
@@ -4444,7 +4552,132 @@ def provided_exercises():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
+def navigation():
+    """Back button of the phone, tabs, and the three layouts."""
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        url = "http://localhost:8793"
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8793"})
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = browser.new_context(viewport={"width": 320, "height": 700}, locale="fr-FR", timezone_id="Europe/Paris").new_page()
+            page.on("pageerror", lambda e: errors.append(str(e)))
+            title = lambda: page.locator(".page > h2").first.inner_text()
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            wide = lambda: page.evaluate("document.documentElement.scrollWidth") > 320
+            tabs = lambda: page.locator("#onglets button").all_inner_texts()
+
+            def back():
+                page.evaluate("history.back()")
+                page.wait_for_timeout(150)
+
+            # First opening, without accounts
+            ready(page, url)
+            assert tabs() == ["Séances", "Bibliothèque", "Réglages"] and not wide()
+            assert page.locator("text=Créer ma première séance").count() and not page.locator("text=Créer un compte").count()
+            assert page.locator(".bande svg").is_visible(), "The swimmer"
+            warning = "Cet outil chronomètre, il ne surveille personne. Il ne remplace ni la sécurité à l'eau ni votre jugement."
+            assert warning in page.inner_text("#accueil")
+            paste_page(page)
+            page.fill("#imp", "# Tuesday | 20:00-21:00, statique\n## Warm-up | 10\n! Watch your buddy\n## Hold | 20\n> 2 x 5:00 récup 1:00")
+            page.click("text=Ajouter")
+            sent(page)
+            go_home(page)
+
+            # The back button does the same as "‹ Retour", several times in a row, then leaves nothing behind on the home page
+            edit_row(page.locator(".ligne").first)
+            page.locator(".carte >> text=Modifier").last.click()
+            assert title() == "Hold"
+            for expected in ("Ma séance", "Tuesday", "Séances"):
+                back()
+                assert title() == expected, (title(), expected)
+            assert page.evaluate("history.state") is None and page.locator("#accueil").count()
+            for number, name in ((1, "Bibliothèque"), (2, "Réglages")):
+                tab(page, number)
+                assert title() == name and page.locator("#onglets [aria-current]").inner_text() == name and not wide()
+                back()
+                assert page.locator("#accueil").count()
+            open_settings(page)
+            page.reload()
+            page.wait_for_selector("#accueil")
+            until(page, "!history.state")
+
+            # Search in the library: accents do not matter, a folded group opens
+            open_library(page)
+            page.fill("#cherche", "ECHAUFF")
+            assert page.locator(".liste button:visible").count() == 0 and "Aucun exercice trouvé." in page.inner_text("#vide")
+            page.fill("#cherche", "aida")
+            assert page.locator(".liste button:visible").count() == 6
+            page.fill("#cherche", "")
+            assert page.locator(".liste button:visible").count() > 6 and not page.locator("details[open]").count() and not page.inner_text("#vide")
+
+            # During a session: no tab, and the back button changes neither the page nor the timer
+            go_home(page)
+            page.locator(".ligne button").first.click()
+            page.click("text=Démarrer la séance")
+            assert not tabs()
+            page.click("text=Étape suivante")
+            page.click("#go")
+            running = page.evaluate("JSON.parse(localStorage.getItem('bassin-2')).cours.k")
+            for _ in range(8):
+                back()
+                assert page.locator("#live").count() and "Touchez « Fin » pour la terminer." in page.inner_text("#reste")
+            assert db()["cours"]["k"] == running and page.inner_text("#temps").startswith("4:"), page.inner_text("#temps")
+            page.click("text=Programme")
+            assert title() == "Programme" and not tabs()
+            back()
+            assert page.locator("#live").count()
+            page.click("text=Incident")
+            back()
+            assert page.locator("#urgence").is_visible(), "The instructions stay"
+            page.click("text=Fermer")
+            page.reload()
+            page.wait_for_selector("#live")
+            back()
+            assert page.locator("#live").count(), "Also after a reload"
+            page.click("button:text-is('Fin')")
+            page.click("button:text-is('Sûr ?')")
+            page.fill("#rem", "Calm")
+            back()
+            assert page.input_value("#rem") == "Calm", "The debrief stays"
+            page.click("text=Enregistrer le bilan")
+
+            # One page, then beginner mode: nothing is lost, and the choice is kept without a network
+            page.context.set_offline(True)
+            page.click("#onglets button >> nth=2")
+            page.select_option("#menu", "page")
+            back()
+            assert not tabs() and page.locator(".tuiles button").count() == 3 and not wide()
+            page.click(".tuiles button:has-text('Cycles')")
+            page.click("text=Nouveau cycle")
+            back()
+            assert title() == "Cycles" and page.locator("text=Nouveau cycle").count() == 2
+            back()
+            page.click(".tuiles button:has-text('Réglages')")
+            page.select_option("#menu", "debutant")
+            page.reload()
+            page.wait_for_selector("#accueil")
+            shown = page.inner_text("#accueil")
+            assert not tabs() and not page.locator(".tuiles").count() and "Nouveau cycle" not in shown and warning in shown and not wide()
+            assert page.locator("#bilans").count() and len(db()["cycles"]) == 1, "Hidden, not deleted"
+            page.click("text=Nouvelle séance")
+            assert not page.locator("text=Coller un texte").count()
+            back()
+            page.click("text=Mode d'emploi")
+            back()
+            page.click("text=Tout afficher")
+            assert len(tabs()) == 3 and "Nouveau cycle" in page.inner_text("#accueil")
+            page.evaluate("localStorage.setItem('bassin-menu', '<b>')")
+            page.reload()
+            page.wait_for_selector("#onglets")
+            page.context.set_offline(False)
+            assert not errors, errors
+        finally:
+            server.kill()
+
+
+TESTS = [shared, navigation, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
 
 
 def main():
