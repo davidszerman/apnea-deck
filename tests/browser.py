@@ -1717,6 +1717,200 @@ def sheet_details():
             server.wait()
 
 
+def safety_page():
+    """Texts of the safety page: changed in a session, default ones set by the administrator, and lines that always stay."""
+    url = "http://localhost:8788"
+    always, alert = "Jamais d'hyperventilation, jamais d'apnée sans surveillance.", "Alerte : poste de secours, 15 ou 112"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8788", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone():
+                page = browser.new_context(viewport={"width": 384, "height": 800}, locale="fr-FR", service_workers="block").new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.set_default_timeout(8000)
+                return page
+
+            def shot(page, name):
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+
+            db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+
+            def store(page, change):
+                sent(page)
+                page.evaluate("() => { const db = JSON.parse(localStorage.getItem('bassin-2')); " + change + "; localStorage.setItem('bassin-2', JSON.stringify(db)) }")
+                page.reload()
+
+            rows = lambda page: page.locator("#fiche .su tbody tr").evaluate_all(
+                "l => l.map(r => [...r.cells].map(c => [...c.querySelectorAll('p')].map(x => x.textContent).join('|') || c.textContent))")
+
+            def files(page, *lines):
+                """The same lines in the PDF, in the Word file and when printing. Returns the number of pages."""
+                texts = pdf_pages(download(page, "Télécharger en PDF").path())
+                with zipfile.ZipFile(download(page, "Télécharger en Word").path()) as word:
+                    document = word.read("word/document.xml").decode()
+                ElementTree.fromstring(document)
+                for line in lines:
+                    assert line in " ".join(texts[1:]).replace("\n", " "), line
+                    assert line in document, line
+                printed = len(re.findall(rb"/Type\s*/Page\b", page.pdf(prefer_css_page_size=True)))
+                return len(texts), printed
+
+            admin = phone()
+            admin.goto(f"{url}/#code={code}")
+            admin.fill("#mdp-password", "david's password")
+            admin.click("text=Enregistrer")
+            admin.click("button:text-is('Page sécurité')")
+            admin.click("text=‹ Retour")
+            for name in ("Old", "Mine"):
+                paste(admin, f"# {name} | 20:00-21:00, statique\n## Step | 5")
+                admin.click("text=‹ Retour")
+            session = lambda name: next(s for s in db(admin)["seances"] if s["titre"] == name)
+
+            def edit(name):
+                admin.locator(".ligne", has_text=name).first.locator("text=Modifier").click()
+
+            # Nothing changed: the texts of before, and the line that is always printed
+            edit("Mine")
+            admin.click("text=Imprimer, PDF ou Word")
+            provided = [
+                ["Prérequis sécurité", "O2|POS|Sac de secours|Moyen de communication", ""],
+                ["Sécurité", "Toujours", always],
+                ["", "Avant l'apnée", "Pas d'hyperventilation"],
+                ["", "Pendant l'apnée", "Sortir avant est toujours permis|On n'accélère pas pour finir"],
+                ["", "Protocole de sortie", "Appui, prise d'air qu'on garde, respiration|Signe OK + « OK tout va bien »"],
+                ["", "En cas de problème", f"Sortir de l'eau, maintien des voies aériennes|{alert}|Oxygène, DAE si besoin"],
+                ["Notes", "", ""]]
+            assert rows(admin) == provided, rows(admin)
+            assert files(admin, always, alert, "Pas d'hyperventilation") == (2, 2)
+
+            # Changed from the print page
+            admin.click("text=Modifier la page sécurité")
+            assert always in admin.inner_text(".page") and alert in admin.inner_text(".page")
+            admin.fill("#se-avant", "Respiration calme\n\n  Pas d'hyperventilation ")
+            admin.fill("#se-aCote", "Vérifier la bouteille")
+            admin.fill("#se-notes", "Ligne 3 réservée\nMatériel : planches")
+            admin.fill("#se-probleme", f"Sortir de l'eau\n{alert}")
+            admin.fill("#se-sortie", "")
+            admin.locator("#se-sortie").blur()
+            assert admin.input_value("#se-sortie").startswith("Appui, "), "An emptied safety field gets its default text back"
+            mine = {"avant": ["Respiration calme", "Pas d'hyperventilation"], "aCote": ["Vérifier la bouteille"],
+                    "notes": ["Ligne 3 réservée", "Matériel : planches"], "probleme": ["Sortir de l'eau", alert]}
+            assert session("Mine")["secu"] == mine and "secu" not in session("Old")
+            shot(admin, "safety-session")
+            admin.click("text=‹ Retour")
+            changed = [list(row) for row in provided]
+            changed[0][2], changed[2][2] = "Vérifier la bouteille", "Respiration calme|Pas d'hyperventilation"
+            changed[5][2], changed[6][2] = f"Sortir de l'eau|{alert}", "Ligne 3 réservée|Matériel : planches"
+            assert rows(admin) == changed, rows(admin)
+            assert files(admin, always, alert, "Vérifier la bouteille", "Ligne 3 réservée", "Matériel : planches") == (2, 2)
+            shot(admin, "safety-sheet")
+            admin.click("text=‹ Retour")
+
+            # Kept in a copy, a template, a session made from it, and a debrief
+            admin.click("button:text-is('Dupliquer')")
+            assert session("Mine (copie)")["secu"] == mine
+            admin.click("text=Enregistrer comme modèle")
+            assert db(admin)["modeles"][-1]["secu"] == mine
+            admin.click("button:text-is('Créer une séance')")
+            assert db(admin)["seances"][-1]["secu"] == mine
+            launch(admin)
+            assert db(admin)["cours"]["secu"] == mine
+            store(admin, "db.cours = null")
+
+            # Default texts, in both languages: followed by the fields that were not changed
+            admin.click("button:text-is('Page sécurité')")
+            admin.fill("#sc-fr-pendant", "Remonter dès que besoin")
+            admin.fill("#sc-fr-avant", "Nouveau texte")
+            admin.fill("#sc-fr-sortie", "")
+            admin.fill("#sc-en-notes", "English note")
+            admin.click("button:text-is('Enregistrer')")
+            admin.locator("text=Textes enregistrés.").wait_for()
+            assert admin.input_value("#sc-fr-sortie").startswith("Appui, ")
+            shot(admin, "safety-admin")
+            admin.click("text=‹ Retour")
+            edit("Old")
+            admin.click("text=Imprimer, PDF ou Word")
+            followed = [list(row) for row in provided]
+            followed[2][2], followed[3][2] = "Nouveau texte", "Remonter dès que besoin"
+            assert rows(admin) == followed, rows(admin)
+            admin.click("text=‹ Retour")
+            admin.click("text=‹ Retour")
+            admin.locator(".ligne", has=admin.locator("button", has_text=re.compile("^Mine(?! \\()"))).first.locator("text=Modifier").click()
+            admin.click("text=Rendre publique")
+            admin.click("text=Visible par tous, sûr ?")
+            sent(admin)
+
+            # A visitor sees the texts of a public session, offline too, in English too, and cannot change them
+            visitor = phone()
+            ready(visitor, url, ("/api/public", "/api/templates"))
+            assert not visitor.locator("button:text-is('Page sécurité')").count()
+            visitor.route("**/api**", lambda route: route.abort())
+            visitor.reload()
+            visitor.locator(".ligne > button", has_text="Mine").click()
+            visitor.click("text=Imprimer, PDF ou Word")
+            changed[3][2] = "Remonter dès que besoin"
+            assert rows(visitor) == changed, rows(visitor)
+            assert not visitor.locator("text=Modifier la page sécurité").count()
+            store(visitor, "db.lang = 'en'")
+            visitor.click("text=Paste a text")
+            visitor.fill("#imp", "# English | 20:00-21:00, static\n## Step | 5")
+            visitor.click("button:text-is('Add')")
+            visitor.click("text=Print, PDF or Word")
+            english = rows(visitor)
+            assert english[1] == ["Safety", "Always", "Never hyperventilate, never hold your breath without supervision."], english
+            assert english[5][2].split("|")[1] == "Alert: lifeguards, local emergency number (112 in Europe)" and english[6] == ["Notes", "", "English note"]
+
+            # Too long for one page: a message, and nothing removed
+            admin.click("button:text-is('Page sécurité')")
+            for key in ("avant", "pendant", "sortie"):
+                admin.fill(f"#se-{key}", "\n".join(f"{key} {i}" for i in range(30)))
+            admin.click("text=‹ Retour")
+            admin.click("text=Imprimer, PDF ou Word")
+            assert "La page sécurité dépasse une page." in admin.inner_text("[role=status] .alerte")
+            assert not admin.locator("text=Les exercices ne tiennent pas").count()
+            pages = files(admin, *(f"{key} {i}" for key in ("avant", "pendant", "sortie") for i in range(30)), "Matériel : planches", alert)
+            assert min(pages) > 2, pages
+            admin.click("text=Modifier la page sécurité")
+            admin.click("text=Revenir aux textes par défaut")
+            admin.click("text=Sûr ?")
+            assert "secu" not in session("Mine")
+            sent(admin)
+
+            # Provided texts again
+            admin.click("text=‹ Retour")
+            admin.click("text=‹ Retour")
+            admin.click("text=‹ Retour")
+            admin.click("button:text-is('Page sécurité')")
+            admin.click("text=Revenir aux textes fournis")
+            admin.click("text=Sûr ?")
+            admin.locator("text=Textes enregistrés.").wait_for()
+            assert admin.input_value("#sc-fr-avant") == "Pas d'hyperventilation" and admin.input_value("#sc-en-notes") == ""
+            # An export keeps the texts, and unexpected values are dropped
+            admin.click("text=‹ Retour")
+            admin.click("button:text-is('Mes données')")
+            exported = json.loads(Path(download(admin, "Exporter mes données").path()).read_text())
+            assert next(s for s in exported["seances"] if s["titre"] == "Mine (copie)")["secu"] == mine
+            odd = {"id": "odd", "titre": "Odd", "debut": "20:00", "fin": "21:00", "ex": [],
+                   "secu": {"avant": ["A", 3, " "], "pendant": [], "notes": [], "other": ["x"], "sortie": "text"}}
+            admin.set_input_files("#fic", {"name": "odd.json", "mimeType": "application/json",
+                                           "buffer": json.dumps({"app": "apnea-deck", "format": 1, "seances": [odd]}).encode()})
+            admin.click("button:text-is('Importer')")
+            assert session("Odd")["secu"] == {"avant": ["A"], "notes": []}
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def local_page(browser, errors, clock=False, **options):
     """A phone without a server: everything stays in the page."""
     page = browser.new_context(**{"viewport": {"width": 384, "height": 800}, "locale": "fr-FR", "service_workers": "block", **options}).new_page()
@@ -2613,7 +2807,7 @@ Rest""")
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions]
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions]
 
 
 def main():
