@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+### Added
+
+- “Incident” is now kept for the debrief: its time and the exercise in progress, at the top, with “Remove” in case of a mistake. It is also in the copied text and in the export, and never in a public session. “Finish without a debrief” and “Discard” warn that it will be lost. The incident screen does not change. An earlier version ignores this line. (#53)
+
 ### Changed
 
 - Choosing a “Time to get ready” changes the duration of the exercise, rounded up to the minute, and so the total of the session. The duration can still be edited. The estimated duration shows this time separately. Exercises already saved do not change until this time is chosen again.

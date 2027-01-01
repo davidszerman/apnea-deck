@@ -547,7 +547,7 @@ def shared():
             page.click("text=Fin")
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
-            page.click("button:text-is('Confirmer')")
+            page.click("text=Incident non gardé, sûr ?")
             page.select_option("#langue", "en")
             page.click("text=Paste a text")
             for bad in ("2 x 0 m starts 1:00", "2 x 501 m starts 1:00", "2 x 25 m", "2 x 25 m breaths 11", "2 x 25 m breaths 0", "2 x 1:00 breaths", "2 x 1:00 breaths 6 buddies", "2 x 25 m starts abc"):
@@ -2100,6 +2100,144 @@ CONTRAST = """() => {
         .map(e => { const a = light(rgb(getComputedStyle(e).color)), b = light(under(e)); return [(Math.max(a, b) + .05) / (Math.min(a, b) + .05), e.tagName + "." + e.className + "#" + e.id + " " + e.textContent.slice(0, 40)] }).filter(([c]) => c < 7) }"""
 
 
+def incidents():
+    url = "http://localhost:8783"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8783"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, clock=True)
+            # No network at all: local_page cuts the API
+            page.goto(url)
+            long_name = "Chifoumi" * 12
+            paste(page, f"""# Pool | 12:00-13:00, statique
+## Sets | 10
+> 3 x 1:00 récup 0:30
+## {long_name} | 5""")
+            db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            lines = lambda: page.locator(".incident b").all_inner_texts()
+            clock = lambda: page.evaluate("new Date().toTimeString().slice(0, 5)")
+            def home():
+                while not page.locator("#accueil").count():
+                    page.click("text=‹ Retour")
+            def start():
+                home()
+                # Sessions already done are folded
+                page.evaluate("document.querySelectorAll('details').forEach(d => d.open = true)")
+                page.locator(".ligne > button", has_text="Pool").first.click()
+                if page.locator("text=Caler le début sur maintenant").count():
+                    page.click("text=Caler le début sur maintenant")
+                page.click("text=Démarrer la séance")
+            def report(button="#live .danger"):
+                page.click(button)
+                assert "Chronos arrêtés" in page.inner_text("#urgence") and page.locator("#urgence li").count() == 5
+                moment = clock()
+                page.click("text=Fermer")
+                return moment
+            def finish():
+                page.click("#live .haut button:has-text('Fin')")
+                page.click("text=Sûr ?")
+                page.wait_for_selector("#rem")
+
+            # Nothing reported: nothing shown, and the usual confirmation
+            start()
+            finish()
+            assert not lines() and "inc" not in db()["cours"]
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+            assert db()["cours"] is None
+
+            # From the session, then from the programme, with and without a timer, and after a reload
+            start()
+            page.click("#go")
+            first = report()
+            page.clock.run_for(120_000)
+            page.click("text=Programme")
+            second = report("#mini .danger")
+            page.click("#go2")
+            page.reload()
+            page.locator(".bas .fort").click()
+            page.clock.run_for(60_000)
+            third = report()
+            finish()
+            expected = [f"Incident signalé à {first}, pendant Sets", f"Incident signalé à {second}, pendant Sets", f"Incident signalé à {third}, pendant {long_name}"]
+            assert lines() == expected and first != second != third, lines()
+            assert page.evaluate("[...document.querySelectorAll('.incident')].every(x => x.scrollWidth <= x.clientWidth)"), "A long name fits on a phone"
+            page.click("text=Copier le bilan")
+            copied = page.locator("textarea").first.input_value()
+            assert "\n".join(expected) in copied, copied
+            page.click("text=‹ Retour")
+
+            # A mistake is removed, with a confirmation
+            page.click(".incident >> nth=1 >> text=Retirer")
+            assert len(lines()) == 3
+            page.click(".incident >> nth=1 >> text=Sûr ?")
+            assert lines() == [expected[0], expected[2]]
+            if folder_shots := os.environ.get("APNEA_DECK_SHOTS"):
+                page.screenshot(path=folder_shots + "/incident.png")
+
+            # A new session made from the debrief knows nothing about it
+            page.click("text=En faire une nouvelle séance")
+            assert "incident" not in json.dumps(db()["seances"]).lower() and not any("inc" in s for s in db()["seances"])
+            home()
+            page.click("text=Reprendre")
+            page.click("text=Enregistrer le bilan")
+            page.locator("#accueil .pile button", has_text="Pool").last.click()
+            assert lines() == [expected[0], expected[2]]
+            for _ in range(2):
+                page.click(".incident >> nth=0 >> text=Retirer")
+                page.click(".incident >> nth=0 >> text=Sûr ?")
+            assert not lines() and "inc" not in db()["bilans"][0]
+
+            # Leaving without a debrief says what is lost, in the debrief and on the home page
+            start()
+            report()
+            finish()
+            page.click("text=Terminer sans bilan")
+            page.click("text=Incident non gardé, sûr ?")
+            assert db()["cours"] is None and len(db()["bilans"]) == 1
+            start()
+            report()
+            page.reload()
+            finish()
+            page.click("text=‹ Retour")
+            page.click("text=Abandonner")
+            page.click("text=Incident non gardé, sûr ?")
+            assert db()["cours"] is None
+
+            # The instructions appear even when the phone can store nothing
+            start()
+            page.evaluate("() => { Storage.prototype.setItem = () => { throw new Error('full') } }")
+            report()
+            finish()
+            assert len(lines()) == 1
+
+            english = local_page(browser, errors, locale="en-GB")
+            english.goto(url)
+            english.click("text=Paste a text")
+            english.fill("#imp", "# Pool | 12:00-13:00, static\n## Game | 10")
+            english.click("button:text-is('Add')")
+            english.click("text=Run this session")
+            if english.locator("text=Start from now").count():
+                english.click("text=Start from now")
+            english.click("text=Start the session")
+            english.click("text=Incident")
+            english.click("text=Close")
+            english.click("#live .haut button >> nth=0")
+            english.click("text=Sure?")
+            assert re.fullmatch(r"Incident reported at \d\d:\d\d, during Game", english.inner_text(".incident b"))
+            english.click("text=Finish without a debrief")
+            english.click("text=Incident not kept, sure?")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
 def dark_display():
     url = "http://localhost:8772"
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
@@ -2622,6 +2760,8 @@ Calm
             if a.locator("text=Caler le début").count():
                 a.click("text=Caler le début")
             a.click("text=Démarrer la séance")
+            a.click("text=Incident")
+            a.click("text=Fermer")
             a.click(".bas button:first-child")
             a.click("text=Retour à la séance")
             a.click("text=Fin")
@@ -2632,6 +2772,11 @@ Calm
             sent(a)
             full = kept(a)
             assert all(len(items) == 1 for items in full.values())
+            # The incident stays in the debrief: nothing in the session, which is public
+            assert [x["n"] for x in full["bilans"][0]["inc"]] == ["Sets"] and "inc" not in full["seances"][0]
+            with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(url + "/api/public") as answer:
+                public = answer.read().decode()
+            assert "Sent" in public and '"inc"' not in public and "bilans" not in public
             content = export(a)
             data = json.loads(content)
             assert data["app"] == "apnea-deck" and data["format"] == 1 and set(data) == {"app", "format", "date", *KINDS}
@@ -2994,7 +3139,7 @@ def get_ready():
             page.click("text=Fin")
             page.click("text=Sûr ?")
             page.click("text=Terminer sans bilan")
-            page.click("button:text-is('Confirmer')")
+            page.click("text=Incident non gardé, sûr ?")
             page.select_option("#langue", "en")
             page.click("text=Paste a text")
             for bad in ("pause 5:00 ready 0:10", "free ready 0:00", "free ready 10:01", "free ready x"):
@@ -3158,7 +3303,7 @@ def demo():
             server.wait()
 
 
-TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
+TESTS = [shared, accounts, mails, identity_provider, estimates, levels, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, earlier_versions, export_import, instructions, get_ready, demo]
 
 
 def main():
