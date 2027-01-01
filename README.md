@@ -2,7 +2,7 @@
 
 A poolside companion for freediving instructors: plan a pool session, run it from your phone at the edge of the pool, and keep a record of what was actually done.
 
-> Available in English and French. The language follows the browser and can be changed on the home page.
+> Available in English and French. The language follows the browser and can be changed in the settings.
 
 ## Demo
 
@@ -16,7 +16,7 @@ Taken in English with the fictitious sessions of the demo.
 
 | Home page | A session | Breath-hold | Recovery |
 |---|---|---|---|
-| <img src="docs/screenshots/home.png" width="200" alt="Home page: today's session, with its times and its cycle"> | <img src="docs/screenshots/session.png" width="200" alt="Session page: the time slot, then each exercise with its times"> | <img src="docs/screenshots/breath-hold.png" width="200" alt="Poolside mode: blue timer during a breath-hold, with the safety instruction in red above it"> | <img src="docs/screenshots/recovery.png" width="200" alt="Poolside mode: green timer during a recovery, with the next breath-hold announced"> |
+| <img src="docs/screenshots/home.png" width="200" alt="Home page: today's session in a frame, the next ones, and three tabs at the bottom"> | <img src="docs/screenshots/session.png" width="200" alt="Session page: edit, print, save as a template or duplicate, then the time slot and each exercise with its times"> | <img src="docs/screenshots/breath-hold.png" width="200" alt="Poolside mode: blue timer during a breath-hold, with the safety instruction in red above it"> | <img src="docs/screenshots/recovery.png" width="200" alt="Poolside mode: green timer during a recovery, with the next breath-hold announced"> |
 
 The programme page of the printed sheet, which is followed by the safety page:
 
@@ -48,6 +48,8 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
 - **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
 - **Export and import**: all your data in one file. An import never overwrites anything.
+- **Three layouts**: three tabs at the bottom (sessions, library, settings), one page, or a beginner mode that hides cycles and the library. Chosen on each phone, without an account if need be. Nothing is deleted when the layout changes.
+- **Back button**: the one of the phone goes back to the previous page. During a session, it never leaves the timer.
 - **Dark display**: high contrast, for poorly lit pools. By default it follows the phone, light or dark. “Light” or “Dark” can be chosen on each phone.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
 

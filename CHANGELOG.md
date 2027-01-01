@@ -11,6 +11,16 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - The administrator can delete a provided exercise for everyone, except “Introduction”, and restore it from “Deleted exercises”. (#69)
 - “Copy to my saved exercises” on each exercise of one's own sessions, and of public ones with an account. The administrator can also copy it to the shared exercises. Sessions are not changed. (#69)
 
+- The back button of the phone goes back to the previous page instead of leaving the app. During a session it never leaves the timer, and the incident instructions stay. (#70)
+- Three tabs at the bottom of the screen: sessions, library and settings. Each phone can choose one page or a beginner mode instead, under “Layout”, without an account and without a network. Tabs are hidden during a session. (#72)
+- A search field in the exercise library. (#72)
+
+### Changed
+
+- Shorter home page: the next session is in a frame, done sessions and debriefs are folded, and the settings and the administrator's pages have their own page. The title band is smaller and keeps the swimmer. (#72)
+- Tapping a session opens it. “Edit” is on its page with “Duplicate”, and both leave the list, which no longer shows the cycle nor the total of the exercises: they are on the page of the session. (#72)
+- “Paste a text” is on the “New session” page, and public sessions are in the library. (#72)
+
 The database gets one more table at startup. Nothing already saved changes.
 
 ### Documentation
