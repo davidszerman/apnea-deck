@@ -4,6 +4,25 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.6.2
+
+### Added
+
+- “Download as PDF”: a landscape A4 file made by the app, even offline, without the print window. If a text contains characters that the PDF cannot show, such as emoji, a message says so and no file is made. (#37)
+- Instructor's name and page number at the bottom of each page of the sheet, in print, PDF and Word. When printing more than two pages, the page numbers need a recent browser. (#37)
+
+### Changed
+
+- The PDF and Word files are named with the date and the title, for example `2027-01-05-Seance-statique`. The type of session replaces an empty title. (#37)
+- “Print or save as PDF” becomes “Print”. A web page cannot choose the orientation of the print window, so a text recalls to choose landscape. (#37)
+- The sheet only shows the goals of the session type: static, or distance and series. Depth stays visible in the app. The safety text under the goals does not change. (#37)
+- “Goal of the day” is hidden on the sheet when it is empty or only gives the type of session. (#37)
+- The notes fill the rest of the safety page. (#37)
+
+### Before updating
+
+- Back up the `data` folder. Stored data does not change.
+
 ## 1.6.1
 
 ### Added
