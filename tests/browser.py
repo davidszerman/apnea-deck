@@ -8,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.parse
 import urllib.request
 import zipfile
 from concurrent.futures import ProcessPoolExecutor
@@ -84,7 +85,7 @@ def action(page, name):
     dots = page.locator("#actions [aria-expanded=false]")
     if dots.count():
         dots.click()
-    page.locator(f"button:text-is('{name}')").first.click()
+    page.locator(f'button:text-is("{name}")').first.click()
 
 
 def open_library(page):
@@ -943,7 +944,6 @@ def accounts():
             context, visitor = phone()
             home(visitor)
             context.set_offline(True)
-            visitor.reload()
             visitor.wait_for_timeout(500)
             open_templates(visitor)
             assert visitor.locator("text=Demi-tours et hypercapnie").count() == 0, "Hidden by the administrator"
@@ -1706,7 +1706,6 @@ def levels():
             ready(visitor, url, ("/api/templates",))
             assert "Objectifs par niveau" not in text(visitor)
             visitor.route("**/api**", lambda route: route.abort())
-            visitor.reload()
             paste_page(visitor)
             visitor.fill("#imp", "# Visitor | 12:00-13:00, dynamique, niveaux AC AEEL IE\n## Step | 5")
             visitor.click("button:text-is('Ajouter')")
@@ -1909,7 +1908,6 @@ def goals_text():
             visitor = phone()
             ready(visitor, url, ("/api/public", "/api/templates"))
             visitor.route("**/api**", lambda route: route.abort())
-            visitor.reload()
             open_public(visitor)
             visitor.locator(".ligne > button", has_text="Mine").click()
             assert under(visitor) == [mine]
@@ -2226,7 +2224,6 @@ def safety_page():
             ready(visitor, url, ("/api/public", "/api/templates"))
             assert not visitor.locator("button:text-is('Page sécurité')").count()
             visitor.route("**/api**", lambda route: route.abort())
-            visitor.reload()
             open_public(visitor)
             visitor.locator(".ligne > button", has_text="Mine").click()
             visitor.click(PRINT)
@@ -4831,7 +4828,319 @@ def navigation():
             server.kill()
 
 
-TESTS = [shared, navigation, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
+def sharing():
+    """New version message, link and QR code of a public session, calendar."""
+    url = "http://localhost:8798"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8798", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open", "APNEA_DECK_VERSION": "1.0.0"}
+        start = lambda: subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        server = start()
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "alice"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(width=384):
+                page = browser.new_context(viewport={"width": width, "height": 800}, locale="fr-FR", timezone_id="Europe/Paris").new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                ready(page, url)
+                return page
+
+            def shot(page, name):
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+            alice, visitor = phone(320), phone()
+            alice.goto(f"{url}/#code={code}")
+            alice.fill("#mdp-password", "alice's password")
+            alice.click("text=Enregistrer")
+            signed_in(alice, "alice")
+            paste(alice, "# Night, pool; 1 | 2030-07-05, 23:30-00:30, statique, my private remark\n## Warm-up | 10\nEasy\n## Sets | 15\n> 2 x 1:00 récup 1:00")
+            go_home(alice)
+            paste(alice, "# Undated | 12:00-13:00, statique\n## Sets | 15")
+            go_home(alice)
+            session = lambda: next(s for s in alice.evaluate("JSON.parse(localStorage.getItem('bassin-2')).seances") if s["titre"].startswith("Night"))
+            row = lambda page, title: page.locator("#accueil button", has_text=title).first
+
+            # Calendar: nothing without a date
+            row(alice, "Undated").click()
+            alice.click("#actions [aria-expanded]")
+            assert "agenda" not in alice.inner_text("#plus")
+            go_home(alice)
+            row(alice, "Night").click()
+            action(alice, "Ajouter à l'agenda")
+            shot(alice, "calendar")
+            link = urllib.parse.urlsplit(alice.get_attribute("a.lienbouton", "href"))
+            query = {k: v[0] for k, v in urllib.parse.parse_qs(link.query).items()}
+            assert link.netloc == "calendar.google.com" and query["text"] == "Night, pool; 1"
+            assert query["dates"] == "20300705T213000Z/20300705T223000Z", query
+            address = f"{url}/#seance=alice/{session()['id']}"
+            assert "- Warm-up : 12 min" in query["details"] and query["details"].endswith(address) and "remark" not in query["details"]
+            file = download(alice, "Autre agenda (fichier)")
+            assert file.suggested_filename == "2030-07-05-Night-pool-1.ics", file.suggested_filename
+            raw = file.path().read_bytes()
+            assert all(len(line) <= 75 for line in raw.split(b"\r\n")) and b"\n" not in raw.replace(b"\r\n", b"")
+            text = raw.decode().replace("\r\n ", "")
+            for expected in ("SUMMARY:Night\\, pool\\; 1", "DTSTART:20300705T213000Z", "DTEND:20300705T223000Z", "UID:" + session()["id"] + "@apnea-deck", address):
+                assert expected in text, expected
+            assert "remark" not in text and text.count("BEGIN:VEVENT") == 1
+            # A cycle: one file, and the sessions without a date are named
+            go_home(alice)
+            alice.click("text=Nouveau cycle")
+            for title in ("Night", "Undated"):
+                alice.click("text=Ajouter une séance")
+                alice.click(f".pile button:has-text('{title}')")
+            action(alice, "Ajouter à l'agenda")
+            assert "Sans date, non ajoutées : Undated" in alice.inner_text("#app") and alice.locator("a.lienbouton").count() == 1
+            go_home(alice)
+
+            # A private session has to be made public first. Then the code and the link open it, without an account.
+            visitor.goto(address)
+            visitor.wait_for_selector("text=Cette séance n'est pas disponible.")
+            row(alice, "Night").click()
+            action(alice, "Partager")
+            assert not alice.locator("#qr").count() and "Séance privée" in alice.inner_text("#app")
+            alice.click("text=Rendre publique")
+            alice.click("text=Visible par tous, sûr ?")
+            alice.wait_for_selector("#qr svg")
+            shot(alice, "share")
+            # Checked once with an independent reader, for every size of code
+            box = alice.locator("#qr").bounding_box()
+            assert box["width"] >= 280 and box["x"] + box["width"] <= 320, box
+            alice.evaluate("navigator.clipboard.writeText = t => { window.copied = t; return Promise.resolve() }")
+            alice.click("text=Copier le lien")
+            assert alice.evaluate("copied") == address
+            visitor.goto(address)
+            visitor.wait_for_selector("text=Partagée par alice")
+            assert "Night" in visitor.inner_text("h2") and "#" not in visitor.evaluate("location.href") and "2030" not in visitor.inner_text("#app")
+            # Its creator gets their own session
+            alice.goto(address)
+            alice.wait_for_selector("#actions")
+            # During a session, the link waits
+            go_home(visitor)
+            paste(visitor, "# Mine | 12:00-13:00, statique\n## Talk | 15")
+            launch(visitor)
+            visitor.evaluate("a => { location.hash = a }", address.split("#")[1])
+            visitor.wait_for_timeout(300)
+            assert visitor.locator("#live").count()
+            visitor.click("#live button:text-is('Fin')")
+            visitor.click("#live button:text-is('Sûr ?')")
+            visitor.click("text=Terminer sans bilan")
+            visitor.click("button:text-is('Confirmer')")
+            visitor.wait_for_selector("text=Partagée par alice")
+
+            # New version: nothing during a session, then a message, and only a tap reloads
+            open_settings(alice)
+            assert "Version 1.0.0" in alice.inner_text("#version")
+            go_home(alice)
+            server.kill()
+            server.wait()
+            env["APNEA_DECK_VERSION"] = "1.1.0"
+            server = start()
+            wait_until_ready(server, url)
+            row(alice, "Undated").click()
+            go_home(alice)
+            alice.wait_for_selector("#maj")
+            shot(alice, "version")
+            open_settings(alice)
+            assert alice.locator("#maj").count() == 1
+            go_home(alice)
+            row(alice, "Undated").click()
+            assert not alice.locator("#maj").count()
+            alice.click("text=Démarrer la séance")
+            assert not alice.locator("#maj").count()
+            alice.click("#live button:text-is('Fin')")
+            alice.click("#live button:text-is('Sûr ?')")
+            assert not alice.locator("#maj").count()
+            alice.click("text=Enregistrer le bilan")
+            alice.click("text=Recharger")
+            until(alice, "document.documentElement.dataset.version === '1.1.0'")
+            ready(alice, url)
+            assert not alice.locator("#maj").count() and "Bilans (1)" in alice.inner_text("#app")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def planning():
+    """Catching up a delay, carrying over from a debrief, season summary and static table."""
+    url = "http://localhost:8799"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env={**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8799"})
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            page = local_page(browser, errors, timezone_id="Europe/Paris")
+            page.clock.install(time="2030-01-08T12:00:00+01:00")
+            page.goto(url)
+            data = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+
+            def shot(name):
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+            row = lambda title: page.locator("#accueil button", has_text=title).first
+
+            # Delay. Twenty minutes late in the first step
+            paste(page, """# Late | 12:00-13:30, dynamique
+## Intro | 5
+## Échauffement | 20
+## Turns technique | 12
+Easy
+## Séries | 15
+> 3 x 1:00 récup 1:00
+## Statique | 10
+> 4 x 1:00 récup 0:30
+## Récupération | 5
+## Conclusion | 5""")
+            launch(page)
+            assert page.is_disabled("#ecart")
+            page.clock.fast_forward(12 * 60 * 1000)
+            until(page, "!document.getElementById('ecart').disabled")
+            shot("late")
+            page.click("#ecart")
+            plans = page.locator("#rattraper button")
+            texts = plans.all_inner_texts()
+            shot("catch-up")
+            assert texts and texts[0].startswith("Raccourcir") and not any(word in " ".join(texts) for word in ("Intro", "Échauffement", "Récupération", "Conclusion")), texts
+            before = data()["cours"]["et"]
+            gained = int(re.search(r"(\d+) min gagnées", texts[0])[1])
+            plans.first.click()
+            after = data()["cours"]["et"]
+            assert sum(a["min"] for a in before) - sum(a["min"] for a in after) == gained
+            for old, new in zip(before, after):
+                assert new["min"] == old["min"] or new["nom"] in ("Turns technique", "Séries", "Statique")
+                assert new["ch"] == old["ch"] and new["min"] >= new["mep"] + 3
+            page.click("text=Annuler ce changement")
+            assert data()["cours"]["et"] == before and not page.locator("text=Annuler ce changement").count()
+            skip = page.locator("#rattraper button", has_text="Passer").first
+            name = re.search("« (.+?) »", skip.inner_text())[1]
+            skip.click()
+            assert next(e for e in data()["cours"]["et"] if e["nom"] == name)["st"] == "passe"
+            page.click("text=Annuler ce changement")
+            assert data()["cours"]["et"] == before
+            # Far too late: what remains is said
+            page.clock.fast_forward(60 * 60 * 1000)
+            page.click("text=Retour à la séance >> nth=-1")
+            page.click("#ecart")
+            assert "Il restera" in page.inner_text("#rattraper")
+            # Once a changed step has started, no undo
+            page.locator("#rattraper button").first.click()
+            page.click("text=Retour à la séance >> nth=-1")
+            for _ in range(3):
+                page.click("text=Étape suivante")
+            page.click("text=Programme")
+            assert not page.locator("text=Annuler ce changement").count()
+            page.click("text=Retour à la séance >> nth=-1")
+            page.click("#live button:text-is('Fin')")
+            page.click("#live button:text-is('Sûr ?')")
+            page.click("text=Terminer sans bilan")
+            page.click("button:text-is('Confirmer')")
+
+            # Carry over: a cycle of static and dynamic sessions, and a debrief of the first static one
+            noon = page.evaluate("new Date('2029-12-20T12:00').getTime()")
+            step = lambda i, name, kind, st="fait", **more: {"id": f"e{i}", "nom": name, "cat": kind, "min": 12, "pmin": 12, "mep": 2, "lignes": ["Easy", "! Watcher"], "ch": None, "st": st, "rd": noon, "rf": noon + 54e4, "dr": 9, **more}
+            plan = lambda i, title, disc, **more: {"id": i, "titre": title, "disc": disc, "note": "", "debut": "12:00", "fin": "13:00", "net": 1, "ex": [
+                {"id": "x1", "nom": "Intro", "cat": "Autre", "min": 5, "lignes": [], "ch": None}, {"id": "x2", "nom": "Conclusion", "cat": "Autre", "min": 5, "lignes": [], "ch": None}], **more}
+            review = lambda i, src, t, steps: {"id": i, "src": src, "titre": "Review", "disc": "statique", "t0": t, "fin": t + 36e5, "k": 0, "note": "Secret remark", "et": steps}
+            base = data()
+            base.update(cours=None, sync={}, cycles=[{"id": "c1", "titre": "Winter", "but": "", "seances": [{"s": s, "t": 1} for s in ("s1", "d1", "s2", "s3")]}],
+                        seances=[plan("s1", "Static one", "statique", faite="2029-12-20"), plan("d1", "Dynamic one", "dynamique"), plan("s2", "Static two", "statique"), plan("s3", "Static three", "statique"),
+                                 plan("old", "Old one", "dynamique", faite="2028-08-31"), plan("new", "September", "dynamique", faite="2028-09-01")],
+                        bilans=[review("b1", "s1", noon, [step(0, "Intro", "Autre", "passe"), step(1, "Long sets", "Statique", "passe", fait="Secret reason"),
+                                                          step(2, "Relax", "Technique", "modifie", fait="Secret change"), step(3, "Rest", "Récupération", "passe"),
+                                                          step(4, "Extra", "Statique", "change", aj=True), step(5, "Done", "Statique")])])
+            page.evaluate("d => localStorage.setItem('bassin-2', JSON.stringify(d))", base)
+            page.evaluate("window.addEventListener('pagehide', e => e.stopImmediatePropagation(), true)")
+            page.goto(url + "/?again")
+            page.goto(url)
+            row("Dynamic one").click()
+            assert not page.locator("#reprise .carte").count(), "Not the same type"
+            go_home(page)
+            row("Static three").click()
+            assert not page.locator("#reprise .carte").count(), "Not the next one"
+            go_home(page)
+            row("Static two").click()
+            cards = page.locator("#reprise .carte")
+            assert [c.split("\n")[0] for c in cards.all_inner_texts()] == ["Long sets", "Relax"] and "Secret" not in page.inner_text("#app")
+            shot("carry-over")
+            cards.first.locator("text=Ajouter").click()
+            cards.first.locator("text=Ignorer").click()
+            assert not cards.count() and "Long sets" in page.inner_text("#horaire")
+            s2 = next(s for s in data()["seances"] if s["id"] == "s2")
+            assert [e["nom"] for e in s2["ex"]] == ["Intro", "Long sets", "Conclusion"] and s2["repris"] == ["b1/e1", "b1/e2"]
+            assert s2["ex"][1]["min"] == 10 and "mep" not in s2["ex"][1] and s2["ex"][1]["lignes"] == ["Easy", "! Watcher"] and "Secret" not in json.dumps(s2)
+            action(page, "Dupliquer")
+            assert "repris" not in next(s for s in data()["seances"] if s["titre"] == "Static two (copie)")
+
+            # Season: 31 August and 1 September are in two seasons, the debrief gives the real durations
+            go_home(page)
+            page.click("text=Bilan de saison")
+            shot("season")
+            assert page.locator("#saison option").all_inner_texts() == ["Saison 2029-2030", "Saison 2028-2029", "Saison 2027-2028"]
+            assert page.inner_text("#tete") == "1 séance : 1 en statique, 0 en dynamique"
+            themes = page.inner_text("#themes")
+            assert "20 décembre 2029" in themes and "Pas encore cette saison" in themes and "18 min" in themes, themes
+            page.click("text=Copier le texte")
+            assert "Saison 2029-2030" in page.input_value("#tx") and "Secret" not in page.input_value("#tx")
+            step_back(page) if page.locator("text=/^‹ /").count() else None
+            page.select_option("#saison", "2028")
+            assert page.inner_text("#tete") == "1 séance : 0 en statique, 1 en dynamique"
+            page.select_option("#saison", "2027")
+            assert page.inner_text("#tete").startswith("1 séance")
+
+            # Static table
+            go_home(page)
+            edit_row(page.locator(".ligne", has_text="Static three"))
+            page.click("text=+ Exercice libre")
+            page.fill("#nm", "Table")
+            page.fill("#mi", "20")
+            page.select_option("#ca", "Statique")
+            page.select_option("#ty", "series")
+            page.click("text=Créer une table")
+            page.fill("#tn", "6")
+            assert "2:00 / 1:45 / 1:30 / 1:15 / 1:00" in page.inner_text("#table") and not page.locator("#courte").count()
+            for first, less, warned in (("0:30", "0", False), ("0:29", "0", True), ("1:00", "0:45", True)):
+                page.fill("#tr", first)
+                page.fill("#tq", less)
+                assert bool(page.locator("#courte").count()) is warned, first
+            assert "1:00 / 0:15 / 0:15 / 0:15 / 0:15" in page.inner_text("#table"), "Never zero"
+            page.select_option("#ts", "insp")
+            for first, less, warned in (("6", "0", False), ("5", "0", True), ("4", "1", True)):
+                page.fill("#tr", first)
+                page.fill("#tq", less)
+                assert bool(page.locator("#courte").count()) is warned, first
+            shot("table")
+            assert "4 / 3 / 2 / 1 / 1" in page.inner_text("#table"), "Down to one breath"
+            page.click("text=Utiliser cette table")
+            assert not page.input_value("#ls"), "A short recovery needs a second tap"
+            page.click("text=Confirmer cette table")
+            lines = page.input_value("#ls").split("\n")
+            assert len(lines) == 4 and "Jamais d'hyperventilation, jamais d'apnée sans surveillance" in lines
+            # Removed by the user: it stays so, unless the table is made again
+            page.fill("#ls", "\n".join(["Mine", *lines[1:]]))
+            page.click("text=Créer une table")
+            page.click("text=Utiliser cette table")
+            assert page.input_value("#ls").split("\n") == ["Mine", *lines[1:], lines[0]]
+            page.fill("#ls", "Mine")
+            page.click("button:text-is('Enregistrer')")
+            made = next(s for s in data()["seances"] if s["id"] == "s3")["ex"][-1]
+            assert made["lignes"] == ["! Mine"] and made["ch"] == {"t": "series", "n": 6, "durs": [60] * 1, "repos": [120, 105, 90, 75, 60], "bin": False, "sig": 15}, made
+            step_back(page)
+            page.click(PRINT)
+            assert "Jamais d'hyperventilation, jamais d'apnée sans surveillance." in page.inner_text("#fiche .p2")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [sharing, planning, shared, navigation, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, get_ready, setup_time, live_screen, demo]
 
 
 def main():

@@ -13,6 +13,7 @@ import unicodedata
 import urllib.parse
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -21,6 +22,8 @@ import oidc
 
 STATIC = Path(__file__).resolve().parent / "static"
 DATABASE = Path(os.environ.get("APNEA_DECK_DATA", "/data")) / "apnea-deck.db"
+# Written in the image when it is built from a tag. It goes in the page, so only expected characters are kept.
+VERSION = re.sub(r"[^\w.-]", "", os.environ.get("APNEA_DECK_VERSION", ""))[:40]
 FILES = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
@@ -877,6 +880,27 @@ def read_all(owner):
     return {**result, "supprimes": deleted, **({"hidden": hidden} if ACCOUNTS else {})}
 
 
+@lru_cache(maxsize=1)
+def prepare_page(_modified):
+    """The page with its version and its fingerprint, which tells an open page that the server has another one."""
+    content = (STATIC / "index.html").read_text(encoding="utf-8")
+    fingerprint = hashlib.sha256((VERSION + content).encode()).hexdigest()[:16]
+    start = '<html lang="fr"'
+    return content.replace(start, f'{start} data-page="{fingerprint}" data-version="{VERSION}"', 1).encode(), fingerprint
+
+
+def page():
+    return prepare_page((STATIC / "index.html").stat().st_mtime_ns)
+
+
+# When the instructor is at the pool, their group and what comes from their debriefs stay private
+PRIVATE_FIELDS = ("date", "faite", "nageurs", "couloirs", "t25", "prep", "repris")
+
+
+def shown_to_others(content):
+    return {k: v for k, v in json.loads(content).items() if k not in PRIVATE_FIELDS}
+
+
 def read_public(reader, admin):
     """Sessions that other accounts have made public, with the name of their creator.
     Only an administrator receives the hidden ones, to be able to show them again."""
@@ -890,10 +914,19 @@ def read_public(reader, admin):
             size += len(content.encode())
             if size > PUBLIC_BYTES:
                 break
-            # When the instructor is at the pool stays private
-            session = {k: v for k, v in json.loads(content).items() if k not in ("date", "faite", "nageurs", "couloirs", "t25", "prep")}
-            result.append({"by": name, "session": session, **({"hidden": True} if hidden else {})})
+            result.append({"by": name, "session": shown_to_others(content), **({"hidden": True} if hidden else {})})
     return result
+
+
+def read_shared(name, item_id):
+    """One public session, for a link or a QR code, or None. The reason is never given: private, hidden and missing look the same."""
+    with database() as db:
+        row = db.execute(
+            "SELECT i.content FROM items i JOIN accounts a ON a.n=i.owner "
+            "WHERE i.kind='seances' AND i.public=1 AND i.hidden=0 AND i.content IS NOT NULL AND a.active=1 AND a.name=? AND i.id=?",
+            (name, item_id),
+        ).fetchone()
+    return {"by": name, "session": shown_to_others(row[0])} if row else None
 
 
 def read_templates(reader, admin=False):
@@ -1059,10 +1092,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def send_all(self):
         if not ACCOUNTS:
-            return self.reply(200, read_all(SHARED))
+            return self.reply(200, {**read_all(SHARED), "page": page()[1]})
         account = self.account()
         if not account:
-            return self.reply(401, SIGN_IN)
+            return self.reply(401, {**SIGN_IN, "page": page()[1]})
         # Without a mail server, an address that is already stored can still be deleted
         email = read_address(account)
         mail = bool(email["enabled"] or email["address"] or email["pending"])
@@ -1074,7 +1107,7 @@ class Handler(BaseHTTPRequestHandler):
                     (oidc.PROVIDER, account["id"]),
                 ).fetchone()
             account["oidc"] = {"name": oidc.NAME, "linked": bool(linked), "password": bool(password)}
-        self.reply(200, {**read_all(account["id"]), "account": account})
+        self.reply(200, {**read_all(account["id"]), "account": account, "page": page()[1]})
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -1097,6 +1130,10 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/public" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_public(account["id"], account["admin"]) if account else read_public(SHARED, False))
+            link = re.fullmatch(r"/api/public/([a-z0-9._-]{3,30})/([a-z0-9-]{1,40})", path)
+            if link and ACCOUNTS:
+                session = read_shared(link[1], link[2])
+                return self.reply(200, session) if session else self.reply(404, {"error": "Not found"})
             if path == "/api/templates" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_templates(account["id"] if account else SHARED, bool(account and account["admin"])))
@@ -1133,7 +1170,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, read_address(account)) if account else self.reply(401, SIGN_IN)
             if path in FILES:
                 name, content_type = FILES[path]
-                return self.reply(200, (STATIC / name).read_bytes(), content_type)
+                return self.reply(200, page()[0] if path == "/" else (STATIC / name).read_bytes(), content_type)
             self.reply(404, {"error": "Not found"})
         except (BrokenPipeError, ConnectionResetError):
             pass

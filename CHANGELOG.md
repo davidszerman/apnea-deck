@@ -19,10 +19,18 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - The administrator can write to one, several or all of the people who agreed to it. The box is not ticked for existing accounts. Each person gets their own e-mail, and no copy is kept. (#73)
 - An administrator can name other administrators, with their password, and remove their rights, but never their own. (#73)
 - A preview of the next version, next to the public demo: it shows what is merged but not published yet, and says so. Its data and its offline copy are separate. The public demo still follows the published versions. (#75)
+- A message with a “Reload” button when the server has a new version, never during a session, a debrief or a form. The version is at the bottom of the settings. (#81)
+- “Share”, behind “⋯” of a session: a QR code and a link that open the public session, without an account. A private session has to be made public first. (#82)
+- “Add to the calendar” for a session with a date or a whole cycle: a filled-in event in Google Calendar, or a file for another calendar. It holds the programme and the link to the session, never the remarks nor the debrief. (#83)
+- From 5 minutes late, the top bar of a session opens up to three ways to catch up, which can be undone. (#84)
+- In a cycle, the next session of the same type offers the exercises that were skipped, changed or replaced, as first planned. (#85)
+- “Season summary”, from September to August, with all the past seasons. (#86)
+- “Create a table” in a static exercise: a recovery that gets shorter, in time or in breaths. Four safety instructions are added, and can be changed or removed. Below 30 seconds or 6 breaths, a warning has to be confirmed. The two lines always printed on the safety page stay. (#87)
 
 ### Changed
 
 - The public sessions of a deactivated account are hidden until it is reactivated, and what a person offered to everyone is no longer offered while they are not an active administrator. (#73)
+- “Programme” no longer suggests skipping the warm-up to catch up a delay. (#84)
 - The text about the e-mail address now mentions the messages of the administrator. (#73)
 - The server command that gives an administrator a new password also reactivates their account. (#73)
 - Shorter home page: the next session is in a frame, done sessions and debriefs are folded, and the settings and the administrator's pages have their own page. The title band is smaller and keeps the swimmer, on each of the three tabs. “Help” is in this band, at the same place everywhere. (#72)

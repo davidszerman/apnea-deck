@@ -27,7 +27,9 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
 - **Schedule and history**: give a session an optional date, see what is coming up and what has been done. A finished session is marked as done.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
+- **Catching up a delay**: from 5 minutes late, the app suggests what to shorten or skip, and a tap can be undone. Warm-ups, recoveries, introductions, conclusions and the sets of a timer are never touched.
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
+- **Static table**: fill a series from a breath-hold and a recovery that gets shorter, in time or in breaths. Its safety instructions are added and can be changed. A very short recovery has to be confirmed: this threshold is a choice of the app, not a federation rule.
 - **Estimated duration**: in static, the breath-holds and the recoveries; in dynamic, from the distances, the number of participants and lanes, the average time for 25 m and the start rule. For planning only, never a start signal.
 - **Setup time**: added to the duration of every exercise, 2 minutes by default, and counted in the total, the times and the printed sheet. Introductions, conclusions and recoveries have none, and each exercise can have its own value. The session page shows in yellow when less than 10 minutes of the time slot are left, and in red when the exercises do not fit.
 - **Beeps and getting ready**: in dynamic, a reminder says that the beep is only for the first diver of each set. Each exercise can leave some time to get ready before the first start.
@@ -40,18 +42,23 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Goals by level**: recall what the supervised level has to reach (distance, series, static, depth) at the top of a session, and those of the session type on the printed sheet. The values of the French federation (FFESSM) are provided; with accounts, the administrator can change them and add levels. The text under the goals, which contains a safety message, can be changed or emptied in each session; the administrator sets the default one in French and English. The safety page of the printed sheet always keeps its own message.
 - **Exercise library**: save your usual exercises, mark them as static, dynamic or both, and reuse them in any session. The pool tests of the FFESSM, AIDA, PADI, CMAS and Molchanovs exams are provided, grouped by federation. The official document in force prevails, and Apnea Deck is not affiliated with any of them. Instructions and safety instructions have separate fields.
 - **Optional debrief**: note what was done, skipped, changed or replaced. The time and exercise of a reported incident are already there, and can be removed.
+- **Carry over**: in a cycle, the next session of the same type offers what was skipped, changed or replaced the last time.
+- **Season summary**: sessions done from September to August, with the time and the last date of each type of exercise. Past seasons stay available.
+- **Calendar**: add a session or a cycle to Google Calendar, or download a file for another calendar.
 - **Print and export**: PDF or Word, to bring a paper copy to the pool. The files are in landscape, named with the date and the title, and made on the phone, even offline. The exercises are kept on one page when possible, followed by a safety page with room for notes.
 - **Safety page**: its texts can be changed for each session: requirements, advice and notes. Two lines are always printed: never hyperventilate or hold your breath without supervision, and the emergency alert. With accounts, the administrator sets the default texts in French and English.
 - **Duplicate** an existing session to prepare the next one.
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
 - **Optional OIDC sign-in**: with accounts, use an identity provider such as Authentik in addition to passwords.
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
+- **QR code and link**: open a public session on another phone, without an account.
 - **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
 - **Export and import**: all your data in one file. An import never overwrites anything.
 - **Two layouts**: three tabs at the bottom (sessions, library, settings), or a beginner mode that hides cycles and the library. Chosen on each phone, without an account if need be. Nothing is deleted when the layout changes.
 - **Back button**: the one of the phone goes back to the previous page. During a session, it never leaves the timer.
 - **Dark display**: high contrast, for poorly lit pools. By default it follows the phone, light or dark. “Light” or “Dark” can be chosen on each phone.
 - **Works offline**: sessions are stored on the phone and synchronised with your server when the network is back.
+- **New version message**: an open page offers to reload after an update of the server, never during a session.
 
 ## Safety
 
@@ -65,7 +72,7 @@ Apnea Deck is an organisation tool. It does not monitor divers and does not repl
 
 - A single web page, installable on the phone's home screen.
 - A small server written in Python using only the standard library, with a SQLite database.
-- Self-hosted with Docker. No third-party service, no tracking.
+- Self-hosted with Docker. No third-party service, no tracking. The only exception is the “Google Calendar” button: when tapped, it sends the title, the times and the programme of the session to Google.
 
 **There is no login by default.** Anyone who can reach the address can read and edit the sessions. If that is not what you want, turn on [accounts](#accounts) or put the app behind an authenticating reverse proxy.
 
