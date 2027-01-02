@@ -4,7 +4,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
-**Before updating: back up the `data` folder.** The database gets one more column and two more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Reload the page on each phone.
+**Before updating: back up the `data` folder.** The database gets one more column and five more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Reload the page on each phone.
 
 ### Added
 
@@ -13,6 +13,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Safety instructions that change in the default safety page, or in an exercise or template added to the shared ones, are compared and confirmed before saving, like those of the provided exercises. (#100)
 - Use count: each exercise and session template says how many times it was picked, and the list can be sorted by it. The count starts when this version is installed, and a deleted session still counts. With accounts, shared content used less than 5 times shows no exact number, except to administrators and content managers. (#111)
 - Favourite exercises, with a star at the end of each row, and the last five picked, at the top of the library and when choosing an exercise. They follow the account, and are part of the export. (#107)
+- Optional connector for Claude, off by default (`APNEA_DECK_CLAUDE`): each person can let Claude read their own sessions, cycles and exercises, and the debriefs if they tick the box, never the incidents. What Claude prepares arrives under “To review” and cannot be started, printed or shared before “I have reviewed this session”. The app always adds the introduction and its safety instructions. “My account” turns off the access. (#103)
 - “Install the app” in the settings, with the steps to follow on an iPhone and a warning that the installed app starts empty there. The home screen icon is now right on iPhone and Android. (#112)
 - “Text size” in the settings: normal, large or very large, on each phone. The live session and the printed sheet do not change. (#109)
 

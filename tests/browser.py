@@ -1,6 +1,8 @@
 """Browser test: two phones, synchronisation, offline use, accounts, e-mails and identity provider.
 Needs Playwright: pip install playwright && playwright install chromium
 Run with: python tests/browser.py"""
+import base64
+import hashlib
 import json
 import os
 import re
@@ -8,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
@@ -18,6 +21,7 @@ from xml.etree import ElementTree
 
 from playwright.sync_api import sync_playwright
 
+import provided
 from fake_oidc import FakeProvider
 from fake_smtp import FakeSmtp
 
@@ -6514,7 +6518,245 @@ def late_answer():
             server.wait()
 
 
-TESTS = [use_count, favourites, installation, text_size, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo]
+def claude():
+    """Allow Claude, review what it proposes, then turn off its access. The test plays the part of Claude: nothing goes outside."""
+    url, callback, verifier = "http://localhost:8850", "https://claude.ai/api/mcp/auth_callback", "v" * 50
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8850", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_CLAUDE": "1",
+               "APNEA_DECK_URL": "https://apnea.example.org"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            assert provided.read_page(browser) == provided.FILE.read_text(encoding="utf-8"), "Run: python tests/provided.py"
+            errors, returns = [], []
+
+            def phone(locale="fr-FR", scheme="light"):
+                context = browser.new_context(viewport={"width": 320, "height": 700}, locale=locale, color_scheme=scheme)
+                context.set_default_timeout(15000)
+
+                def arrive(route):
+                    returns.append(dict(urllib.parse.parse_qsl(urllib.parse.urlsplit(route.request.url).query)))
+                    route.fulfill(body="Claude", content_type="text/html")
+                context.route("https://claude.ai/**", arrive)
+                page = context.new_page()
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 320, "No sideways scrolling"
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=f"{os.environ['SHOTS']}/claude-{name}.png", full_page=True)
+
+            def arrive_from_claude(page):
+                page.goto(f"{url}/oauth/authorize?" + urllib.parse.urlencode({
+                    "client_id": "claude", "redirect_uri": callback, "response_type": "code", "state": "s", "code_challenge_method": "S256",
+                    "code_challenge": base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()}))
+
+            def back_to_claude(page):
+                page.wait_for_url("https://claude.ai/**")
+                return returns.pop()
+
+            def connect(answer):
+                body = urllib.parse.urlencode({"grant_type": "authorization_code", "code": answer["code"], "client_id": "claude",
+                                               "redirect_uri": callback, "code_verifier": verifier}).encode()
+                with opener.open(url + "/oauth/token", body) as r:
+                    return json.load(r)["access_token"]
+
+            def tool(token, name, **arguments):
+                message = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": name, "arguments": arguments}}
+                with opener.open(urllib.request.Request(url + "/mcp", json.dumps(message).encode(), {"Authorization": "Bearer " + token})) as r:
+                    result = json.load(r)["result"]
+                return result["content"][0]["text"] if result["isError"] else json.loads(result["content"][0]["text"])
+
+            def session(title, lines=("4 apnées", "! Un surveillant par apnéiste"), **timer):
+                return {"titre": title, "disc": "statique", "debut": "21:00", "fin": "22:30", "niv": ["AC"], "ex": [
+                    {"nom": "Apnées courtes", "cat": "Statique", "min": 20, "lignes": list(lines), **({"ch": timer} if timer else {})}]}
+
+            def kept(page, kind):
+                return page.evaluate("kind => JSON.parse(localStorage.getItem('bassin-2'))[kind]", kind)
+
+            def all_sent(page):
+                until(page, "(() => { const d = JSON.parse(localStorage.getItem('bassin-2')); return !d.refus.length && "
+                            "d.seances.every(s => d.sync['seances/' + s.id] === JSON.stringify(s)) && d.cycles.every(c => d.sync['cycles/' + c.id] === JSON.stringify(c)) })()")
+
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env,
+                                  capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            a = phone()
+            # A phone with data from before this version
+            a.goto(url + "/icon.svg")
+            a.evaluate("localStorage.setItem('bassin-2', JSON.stringify({seances: [], biblio: [], bilans: [], cours: null, moi: 'Sam', sync: {}}))")
+            a.goto(f"{url}/#code={code}")
+            a.fill("#mdp-password", "david's password")
+            a.click("text=Enregistrer")
+            signed_in(a, "david")
+            assert "Claude peut aussi lire" not in a.inner_text("#accueil")
+            open_account(a, "david")
+            assert not a.locator("#claude").count(), "Nothing to turn off yet"
+
+            # Refuse, then allow
+            arrive_from_claude(a)
+            a.wait_for_selector("text=Autoriser Claude")
+            assert "claude=" not in a.url
+            assert "david" in a.inner_text(".page") and "claude.ai" in a.inner_text(".page") and "va chez Anthropic" in a.inner_text(".page")
+            assert not a.locator("#lis").is_checked()
+            shot(a, "allow")
+            a.click("button:text-is('Refuser')")
+            assert back_to_claude(a) == {"error": "access_denied", "state": "s", "iss": "https://apnea.example.org"}
+            arrive_from_claude(a)
+            a.click("button:text-is('Autoriser')")
+            token = connect(back_to_claude(a))
+            assert "not allowed" in tool(token, "list_debriefs")
+            # A page that is too old says so
+            a.goto(url)
+            a.evaluate("sessionStorage.setItem('bassin-claude', JSON.stringify({id: 'old', t: Date.now()}))")
+            a.goto(url)
+            a.click("button:text-is('Autoriser')")
+            a.wait_for_selector("text=Cette demande n'est plus valable")
+            a.click("text=/^‹ /")
+            a.wait_for_selector("#accueil")
+            ready(a, url)
+            assert "Claude peut aussi lire ce que vous avez autorisé" in a.inner_text("#accueil")
+
+            # Signed out: sign in first, even by going through another site. The box for the debriefs is ticked
+            b = phone("en-GB", "dark")
+            arrive_from_claude(b)
+            b.wait_for_selector("#nom")
+            b.goto("https://claude.ai/elsewhere")
+            returns.clear()
+            b.goto(url)
+            b.fill("#nom", "david")
+            b.fill("#mdp-password", "david's password")
+            b.click("button[type=submit]")
+            b.check("#lis")
+            shot(b, "allow-en")
+            b.click("button:text-is('Allow')")
+            token = connect(back_to_claude(b))
+            assert tool(token, "list_debriefs") == {"debriefs": [], "not_shown": 0}
+            # Left without an answer: the home page comes back, and does not ask again
+            arrive_from_claude(b)
+            b.wait_for_selector("text=Allow Claude")
+            b.click("text=/^‹ /")
+            b.wait_for_selector("#accueil")
+            ready(b, url)
+            assert b.locator("#accueil").count()
+            # Another site cannot open this page with a link to the ordinary address, which can be embedded
+            b.goto(url + "/#claude=abc")
+            b.wait_for_timeout(300)
+            assert not b.locator("#lis").count()
+
+            # A session: shown first, and nothing to start, print or share
+            first = tool(token, "propose_session", language="fr", session=session("Proposée", t="series", n=3, durs=[60], repos=[20]))["id"]
+            bare = tool(token, "propose_session", language="fr", session=session("Sans consigne", ["4 apnées"]))["id"]
+            ready(a, url)
+            assert a.inner_text("#relire h2") == "À relire" and a.locator("#relire .rang").count() == 2
+            shot(a, "home")
+            a.click("#relire >> text=Proposée")
+            text = a.inner_text(".page")
+            assert "Proposée par Claude. Relisez tout" in text and "Récupération très courte" in text and "Objectifs AC" in text
+            assert a.inner_text("#consignes").split("\n")[-1] == "Un surveillant par apnéiste", "The introduction is not from Claude"
+            assert "Introduction" in a.inner_text("#toute > .carte >> nth=0")
+            buttons = a.locator(".page button").all_inner_texts()
+            assert [x for x in buttons if not x.startswith("‹")] == ["J'ai relu cette séance", "Supprimer"], buttons
+            assert not a.locator("#depart").count()
+            shot(a, "review")
+            assert kept(a, "seances") == []
+            go_home(a)
+            a.click("#relire >> text=Sans consigne")
+            assert "Claude n'a écrit aucune consigne de sécurité." in a.inner_text("#consignes") and not a.locator("#courte").count()
+            # Corrected by Claude while it is open without a network: the version that was read is kept
+            a.context.set_offline(True)
+            tool(token, "correct_proposal", language="fr", id=bare, session=session("Corrigée"))
+            a.click("text=J'ai relu cette séance")
+            a.wait_for_selector("#depart")
+            go_home(a)
+            a.click("#relire >> text=Proposée")
+            a.click("button:text-is('Supprimer')")
+            assert a.locator("#toute").count(), "A second tap is needed"
+            a.click("button:text-is('Sûr ?')")
+            a.wait_for_selector("#accueil")
+            assert not a.locator("#relire").count() and len(kept(a, "refus")) == 1
+            a.reload()
+            assert not a.locator("#relire").count() and a.locator("#accueil >> text=Sans consigne").count()
+            a.context.set_offline(False)
+            ready(a, url)
+            all_sent(a)
+            assert [(s["titre"], s["enc"], s["id"], "public" in s) for s in kept(a, "seances")] == [("Sans consigne", "Sam", bare, False)]
+            assert tool(token, "list_proposals") == {"proposals": []}
+            assert "No proposal" in tool(token, "correct_proposal", language="fr", id=first, session=session("X"))
+            # Reviewed, then deleted before the server knows: it does not come back
+            tool(token, "propose_session", language="fr", session=session("Vite supprimée"))
+            ready(a, url)
+            a.click("#relire >> text=Vite supprimée")
+            a.context.set_offline(True)
+            a.click("text=J'ai relu cette séance")
+            a.click("[aria-label='Autres actions']")
+            a.click("text=Supprimer la séance")
+            a.click("text=Confirmer la suppression")
+            a.context.set_offline(False)
+            ready(a, url)
+            all_sent(a)
+            ready(a, url)
+            assert not a.locator("#relire").count() and len(kept(a, "seances")) == 1
+
+            # A cycle, reviewed in another order, on two phones, and with one session deleted
+            tool(token, "propose_cycle", language="fr", titre="Hiver", but="Progresser", sessions=[session(f"Étape {i}") for i in range(1, 5)])
+            ready(a, url)
+            ready(b, url)
+            assert kept(a, "cycles") == [] and "Hiver" in a.inner_text("#relire")
+            assert "To review" in b.inner_text("#relire")
+            shot(b, "home-en")
+            b.click("#relire >> text=Étape 1")
+            shot(b, "review-en")
+            assert b.locator(".page button").all_inner_texts()[1:] == ["I have reviewed this session", "Delete"]
+            b.context.set_offline(True)
+            a.context.set_offline(True)
+            b.click("text=I have reviewed this session")
+            b.wait_for_selector("#depart")
+            go_home(b)
+            for title in ("Étape 4", "Étape 2"):
+                a.click(f"#relire >> text={title}")
+                a.click("text=J'ai relu cette séance")
+                a.wait_for_selector("#depart")
+                go_home(a)
+            b.context.set_offline(False)
+            ready(b, url)
+            all_sent(b)
+            a.context.set_offline(False)
+            ready(a, url)
+            all_sent(a)
+            cycle, = kept(a, "cycles")
+            assert [x["s"][-2:] for x in cycle["seances"]] == ["01", "02", "04"] and (cycle["titre"], cycle["but"]) == ("Hiver", "Progresser")
+            a.click("#relire >> text=Étape 3")
+            a.click("button:text-is('Supprimer')")
+            a.click("button:text-is('Sûr ?')")
+            a.click("#accueil button:has-text('Hiver')")
+            assert a.locator(".carte h3").all_inner_texts() == ["Étape 1", "Étape 2", "Étape 4"]
+
+            # The end of the access
+            ready(a, url)
+            open_account(a, "david")
+            assert "Dernier usage le" in a.inner_text("#claude") and "Avec les bilans" in a.inner_text("#claude")
+            shot(a, "account")
+            a.click("text=Couper l'accès")
+            a.click("text=Claude n'aura plus accès à vos séances, sûr ?")
+            until(a, "!document.getElementById('claude')")
+            try:
+                tool(token, "list_sessions")
+                raise AssertionError("The access is still open")
+            except urllib.error.HTTPError as error:
+                assert error.code == 401
+            go_home(a)
+            assert "Claude peut aussi lire" not in a.inner_text("#accueil")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [use_count, favourites, installation, text_size, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
 
 
 def main():

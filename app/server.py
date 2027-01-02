@@ -18,6 +18,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import mailer
+import mcp
 import oidc
 
 STATIC = Path(__file__).resolve().parent / "static"
@@ -63,11 +64,15 @@ SHEET_FIELDS, SHEET_OPTIONAL, SHEET_TEXT = ("prerequis", "avant", "pendant", "so
 FRAME_ANCESTORS = " ".join(["'self'", *os.environ.get("APNEA_DECK_FRAME_ANCESTORS", "").split()])
 CSP = (
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-    f"object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors {FRAME_ANCESTORS}"
+    "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors "
 )
 # Accounts are optional. Without them, everything belongs to SHARED and anyone can read and edit it.
 ACCOUNTS = os.environ.get("APNEA_DECK_ACCOUNTS", "").strip().lower() in ("1", "true", "yes", "on")
 SHARED = 0
+# The optional connector for Claude. A wrong setting leaves it off, and the app works as usual.
+CLAUDE = mcp.asked() and not mcp.problem(ACCOUNTS)
+# Claude may send a whole cycle at once
+MCP_BYTES, FORM_BYTES = 500_000, 20_000
 # With accounts, owner of the exercises and templates shared with everyone: they belong to no account
 COMMON = -1
 # Who can create an account: "open" anyone, "approval" anyone but the administrator activates it,
@@ -157,7 +162,7 @@ CREATE TABLE IF NOT EXISTS uses(
   PRIMARY KEY(owner, kind, id)) WITHOUT ROWID;
 -- Identifiers of the copies already counted, so that each one counts once. What they were made from is not kept here.
 CREATE TABLE IF NOT EXISTS counted(
-  owner INTEGER NOT NULL, copy TEXT NOT NULL, PRIMARY KEY(owner, copy)) WITHOUT ROWID;""")
+  owner INTEGER NOT NULL, copy TEXT NOT NULL, PRIMARY KEY(owner, copy)) WITHOUT ROWID;""" + mcp.TABLES)
         db.execute("INSERT OR IGNORE INTO uses(owner, kind, id, since) VALUES(?,'','',?)", (SHARED, today()))
         if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
             # Database from before accounts: SQLite cannot change a UNIQUE rule, so the table is rebuilt
@@ -191,6 +196,9 @@ COMMIT;""")
         db.execute("CREATE INDEX IF NOT EXISTS items_public ON items(updated) WHERE public=1")
         if ACCOUNTS:
             claim_shared(db)
+        if not CLAUDE:
+            # Turned off: nobody finds the door open again when it is turned on later
+            db.execute("DELETE FROM claude_accesses")
 
 
 def move_shared(db):
@@ -601,6 +609,7 @@ def set_password(db, account, password):
     db.execute("UPDATE accounts SET password=?, reset=NULL, reset_until=NULL WHERE n=?", (password, account))
     db.execute("UPDATE emails SET reset=NULL, reset_until=NULL WHERE account=?", (account,))
     db.execute("DELETE FROM logins WHERE account=?", (account,))
+    mcp.end(db, account)
     return log_in(db, account)
 
 
@@ -821,6 +830,7 @@ def manage(account, action, body):
             db.execute("UPDATE accounts SET active=0, disabled=1, reset=NULL, reset_until=NULL WHERE n=?", (account[0],))
             db.execute("UPDATE emails SET reset=NULL, reset_until=NULL WHERE account=?", (account[0],))
             db.execute("DELETE FROM logins WHERE account=?", (account[0],))
+            mcp.end(db, account[0])
             return {"ok": True}
         if action == "reactivate":
             db.execute("UPDATE accounts SET active=1, disabled=0 WHERE n=?", (account[0],))
@@ -1255,6 +1265,9 @@ def read_deleted(owner):
 
 def check_quota(db, owner, content, new):
     items, size = db.execute("SELECT count(*), total(length(content)) FROM items WHERE owner=?", (owner,)).fetchone()
+    # What Claude proposed counts like the rest
+    waiting, waiting_size = mcp.size(db, owner)
+    items, size = items + waiting, size + waiting_size
     limited = owner not in (SHARED, COMMON) and not db.execute("SELECT admin FROM accounts WHERE n=?", (owner,)).fetchone()[0]
     if new and items >= (ACCOUNT_ITEMS if limited else MAX_ITEMS):
         raise OverflowError
@@ -1269,6 +1282,9 @@ def check_quota(db, owner, content, new):
 def write(owner, kind, item_id, item, public=False):
     """Store an item. None deletes it. The previous version is kept."""
     with write_lock, database() as db:
+        if kind == "seances":
+            # A reviewed proposal arrives as an ordinary session: Claude can no longer correct it
+            mcp.remove(db, owner, item_id)
         store(db, owner, kind, item_id, None if item is None else compact(item), public)
         if item is not None:
             count_uses(db, owner, links_of(kind, item))
@@ -1318,7 +1334,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *_):
         pass
 
-    def reply(self, status, body, content_type="application/json; charset=utf-8", cookie=None, location=None):
+    def reply(self, status, body, content_type="application/json; charset=utf-8", cookie=None, location=None, more=(), framed=FRAME_ANCESTORS):
         is_json = not isinstance(body, bytes)
         if is_json:
             body = json.dumps(body, ensure_ascii=False).encode()
@@ -1327,10 +1343,11 @@ class Handler(BaseHTTPRequestHandler):
             ("Content-Type", content_type),
             ("Content-Length", str(len(body))),
             ("Cache-Control", "no-store" if is_json else "no-cache"),
-            ("Content-Security-Policy", CSP),
+            ("Content-Security-Policy", CSP + framed),
             ("X-Content-Type-Options", "nosniff"),
             ("Referrer-Policy", "no-referrer"),
             ("X-Robots-Tag", "noindex"),
+            *more,
         ):
             self.send_header(name, value)
         if cookie is not None:
@@ -1387,7 +1404,10 @@ class Handler(BaseHTTPRequestHandler):
                     (oidc.PROVIDER, account["id"]),
                 ).fetchone()
             account["oidc"] = {"name": oidc.NAME, "linked": bool(linked), "password": bool(password)}
-        self.reply(200, {**read_all(account["id"]), "account": account, "page": page()[1]})
+        with database() as db:
+            # Read even when the connector is off: what was received can still be reviewed
+            account["claude"], proposals = mcp.describe(db, account["id"]), mcp.proposals(db, account["id"])
+        self.reply(200, {**read_all(account["id"]), "account": account, "proposals": proposals, "page": page()[1]})
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -1428,6 +1448,8 @@ class Handler(BaseHTTPRequestHandler):
                 message, token = oidc_return(query, self.token(oidc.COOKIE), self.account())
                 # The page explains what happened. The address of the provider's answer does not stay in the history
                 return self.reply(303, {}, cookie=self.cookie(token) if token else None, location="/" + (message and "#oidc=" + message))
+            if CLAUDE and self.command == "GET" and self.open_claude(path):
+                return None
             if path == "/api/accounts" and ACCOUNTS:
                 account = self.account()
                 if not account or not account["admin"]:
@@ -1465,24 +1487,90 @@ class Handler(BaseHTTPRequestHandler):
 
     do_HEAD = do_GET
 
-    def read_body(self):
+    def open_claude(self, path):
+        """The addresses Claude needs to sign in. False when it is another one."""
+        if path in ("/.well-known/oauth-protected-resource", "/.well-known/oauth-protected-resource/mcp"):
+            self.reply(200, mcp.resource_metadata())
+        elif path == "/.well-known/oauth-authorization-server":
+            self.reply(200, mcp.server_metadata())
+        elif path == "/mcp":
+            self.reply(405, {"error": "Use POST"}, more=(("Allow", "POST"),))
+        elif path == "/oauth/authorize":
+            try:
+                self.reply(303, {}, location=mcp.authorize(urllib.parse.urlsplit(self.path).query))
+            except mcp.OAuthError as error:
+                self.reply(400, {"error": error.code, "error_description": error.description})
+        elif path == "/oauth/allow":
+            # The ordinary page, which no other site can show in a frame: a hidden button could be tapped by mistake
+            self.reply(200, page()[0], FILES["/"][1], more=(("X-Frame-Options", "DENY"),), framed="'none'")
+        else:
+            return False
+        return True
+
+    def serve_claude(self, path):
+        """What Claude sends from Anthropic's servers. The sign-in cookie is never read here, and the log never holds what was received."""
+        body = self.read_body(MCP_BYTES if path == "/mcp" else FORM_BYTES)
+        if body is None:
+            return None
+        try:
+            if path == "/oauth/register":
+                return self.reply(201, mcp.register(body))
+            if path == "/oauth/token":
+                with write_lock, database() as db:
+                    result = mcp.exchange(db, body.decode("ascii"))
+                if isinstance(result, mcp.OAuthError):
+                    raise result
+                return self.reply(200, result)
+            if self.headers.get("Origin", mcp.URL) not in (mcp.URL, "https://claude.ai"):
+                return self.reply(403, {"error": "Request refused"})
+            found = re.fullmatch(r"Bearer +([A-Za-z0-9_-]{20,200})", self.headers.get("Authorization") or "", re.IGNORECASE)
+            with database() as db:
+                access = found and mcp.find_access(db, found[1])
+            if not access:
+                error = "invalid_token" if self.headers.get("Authorization") else None
+                return self.reply(401, {"error": error or "unauthorized"}, more=(("WWW-Authenticate", mcp.challenge(error)),))
+            account, debriefs, used = access
+            if mcp.too_many(account):
+                return self.reply(429, {"error": "Too many requests"}, more=(("Retry-After", "60"),))
+            if used < time.time() - 60:
+                with write_lock, database() as db:
+                    mcp.note_use(db, account)
+            status, result = mcp.answer(body, self.headers, (account, bool(debriefs)), VERSION, database, write_lock, check_quota)
+            return self.reply(status, b"" if result is None else result)
+        except mcp.OAuthError as error:
+            self.reply(400, {"error": error.code, **({"error_description": error.description} if error.description else {})})
+        except UnicodeDecodeError:
+            self.reply(400, {"error": "invalid_request"})
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception as error:
+            print(self.command, path, type(error).__name__, file=sys.stderr, flush=True)
+            self.reply(500, {"error": "server_error"})
+
+    def read_body(self, most=MAX_BYTES):
         """The body of the request, or None once the request has been refused."""
         try:
             length = int(self.headers.get("Content-Length") or 0)
         except ValueError:
             length = -1
-        if not 0 <= length <= MAX_BYTES:
+        if self.headers.get("Transfer-Encoding"):
+            # Sent in pieces, without a length
+            length = -1
+        if not 0 <= length <= most:
             self.close_connection = True
             self.reply(413, {"error": "Too large"})
             return None
         return self.rfile.read(length)
 
     def do_POST(self):
-        """Account requests."""
+        """Account requests, and those of Claude."""
+        path = urllib.parse.urlsplit(self.path).path
+        if CLAUDE and path in ("/mcp", "/oauth/register", "/oauth/token"):
+            return self.serve_claude(path)
         body = self.read_body()
         if body is None:
             return
-        action = re.fullmatch(r"/api/account/([a-z]+)", urllib.parse.urlsplit(self.path).path)
+        action = re.fullmatch(r"/api/account/([a-z]+)", path)
         if self.headers.get("X-Apnea-Deck") != "1" or not action or not ACCOUNTS:
             return self.reply(403, {"error": "Request refused"})
         try:
@@ -1534,6 +1622,13 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, {"url": url}, cookie=self.oidc_cookie(browser))
             if action == "oidcunlink" and oidc.ENABLED:
                 return self.reply(200, unlink_identity(account))
+            if action == "claude" and CLAUDE:
+                url = mcp.decide(account["id"], body)
+                return self.reply(200, {"url": url}) if url else self.reply(410, {"error": "This request is too old"})
+            if action == "claudeend":
+                with write_lock, database() as db:
+                    mcp.end(db, account["id"])
+                return self.reply(200, {"ok": True})
             if action == "email":
                 return self.reply(200, change_address(account, body))
             if action == "resend":
@@ -1586,8 +1681,10 @@ class Handler(BaseHTTPRequestHandler):
         if body is None:
             return
         target = re.fullmatch(r"/api/([a-z]+)/([a-z0-9-]{1,40})", urllib.parse.urlsplit(self.path).path)
+        # A proposal of Claude can only be deleted
+        refused = ACCOUNTS and self.command == "DELETE" and bool(target) and target[1] == "propositions"
         # Another website cannot set this header
-        if self.headers.get("X-Apnea-Deck") != "1" or not target or target[1] not in KINDS:
+        if self.headers.get("X-Apnea-Deck") != "1" or not target or target[1] not in KINDS and not refused:
             return self.reply(403, {"error": "Request refused"})
         try:
             owner = SHARED
@@ -1606,7 +1703,11 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 # Only sessions are made public this way. What is shared with everyone has its own request: see change_shared
                 public = bool(ACCOUNTS) and target[1] == "seances" and item.get("public") is True
-            write(owner, target[1], target[2], item, public)
+            if refused:
+                with write_lock, database() as db:
+                    mcp.remove(db, owner, target[2])
+            else:
+                write(owner, target[1], target[2], item, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})
@@ -1639,5 +1740,7 @@ if __name__ == "__main__":
     server = ThreadingHTTPServer(("0.0.0.0", int(os.environ.get("APNEA_DECK_PORT", "8000"))), Handler)
     server.daemon_threads = True
     print("Apnea Deck is listening on port", server.server_port, flush=True)
+    if mcp.asked() and not CLAUDE:
+        print("The connector for Claude stays off:", mcp.problem(ACCOUNTS), flush=True)
     mailer.start()
     server.serve_forever()
