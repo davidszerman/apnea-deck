@@ -1,4 +1,4 @@
-"""The exercises, session templates and goals provided by the page, for the Claude connector: the server cannot read the page.
+"""What the page provides, for the Claude connector and the log of changes: the server cannot read the page.
 Run with: python tests/provided.py, after changing one of them in index.html. The browser test checks that the file is up to date."""
 import json
 import tempfile
@@ -10,7 +10,9 @@ APP = Path(__file__).resolve().parent.parent / "app"
 FILE = APP / "provided.json"
 # The functions of the page are not visible from outside, so a copy of the page gives them
 COPY = """window.provided={exercises:origines("fr").map(e=>({id:e.id,...duoFourni(e.id)})),
-sessions:SEA(false).map(m=>({id:m.id,...seanceFournie(m.id)})),levels:NIV};
+sessions:SEA(false).map(m=>({id:m.id,...seanceFournie(m.id)})),levels:NIV,
+sheet:["fr","en"].map(language=>({language,...FOURNIS[language]})),goalsText:["fr","en"].map(language=>({language,text:avisFourni(language)})),
+cycles:CYC(false).map((m,i)=>({id:m.id,fr:{titre:m.titre},en:{titre:CYC(true)[i].titre}}))};
 go();
 }"""
 

@@ -4,7 +4,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
-**Before updating: back up the `data` folder.** The database gets one more column and five more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Reload the page on each phone.
+**Before updating: back up the `data` folder.** The database gets one more column and nine more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Sessions shared with other accounts would be private to their creator again. Reload the page on each phone.
 
 ### Added
 
@@ -19,6 +19,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Cycle templates in the library, with two provided cycles of six sessions, “Relaxation and static” and “Technique and dynamic”. “Create this cycle” makes ordinary sessions, private and without dates. A cycle can be saved as a template, without dates, group, instructor or debriefs, and administrators and content managers can share it. (#106)
 - “Suggest a session”: a first version put together from the saved exercises, for a time slot and a theme, offline and without AI. It never goes over the time slot and never uses an exam test. Saved exercises get an optional theme. (#105)
 - Student display: during a session, the exercise, its safety instructions and the timer in very large type, on the same device or on a tablet that scans a QR code, without an account. It controls nothing and makes no sound. The timer disappears after 6 seconds without news from the phone, or when “Incident” is open, and two new safety messages send the students back to the instructor. (#104)
+- Share a private session with chosen accounts, to view or to edit, by exact username or confirmed e-mail address. The other person accepts or refuses, runs it on their own phone, even offline, and keeps their own debrief. Nothing is overwritten when two people change it. The privacy text of the home page and the one under the e-mail address say so. (#108)
+- Log of changes to the shared content, for administrators and content managers: who, when, the text before and after, and a filter on safety instructions. It is kept for 12 months and starts when this version is installed. (#110)
 
 ### Changed
 

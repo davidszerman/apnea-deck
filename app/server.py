@@ -18,9 +18,12 @@ from functools import lru_cache
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+import changes
 import mailer
 import mcp
 import oidc
+import sharing
+from sharing import Refused
 
 STATIC = Path(__file__).resolve().parent / "static"
 DATABASE = Path(os.environ.get("APNEA_DECK_DATA", "/data")) / "apnea-deck.db"
@@ -110,14 +113,6 @@ attempts_lock = threading.Lock()
 failures, registrations = {}, []
 
 
-class Refused(Exception):
-    """An account request that is answered with this HTTP status."""
-
-    def __init__(self, status, message):
-        super().__init__(message)
-        self.status = status
-
-
 @contextmanager
 def database():
     connection = sqlite3.connect(DATABASE, timeout=10)
@@ -172,7 +167,8 @@ CREATE TABLE IF NOT EXISTS uses(
   PRIMARY KEY(owner, kind, id)) WITHOUT ROWID;
 -- Identifiers of the copies already counted, so that each one counts once. What they were made from is not kept here.
 CREATE TABLE IF NOT EXISTS counted(
-  owner INTEGER NOT NULL, copy TEXT NOT NULL, PRIMARY KEY(owner, copy)) WITHOUT ROWID;""" + mcp.TABLES)
+  owner INTEGER NOT NULL, copy TEXT NOT NULL, PRIMARY KEY(owner, copy)) WITHOUT ROWID;""" + mcp.TABLES + changes.TABLES + sharing.TABLES)
+        changes.erase_old(db)
         db.execute("INSERT OR IGNORE INTO uses(owner, kind, id, since) VALUES(?,'','',?)", (SHARED, today()))
         if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
             # Database from before accounts: SQLite cannot change a UNIQUE rule, so the table is rebuilt
@@ -226,6 +222,21 @@ def move_shared(db):
             leave_moved(db, n)
         else:
             db.execute("UPDATE items SET public=0 WHERE n=?", (n,))
+
+
+def erase_daily():
+    """The log of the changes is also erased on a server that is never restarted."""
+    def work():
+        try:
+            with write_lock, database() as db:
+                changes.erase_old(db)
+        except sqlite3.Error as error:
+            print(type(error).__name__, file=sys.stderr, flush=True)
+        erase_daily()
+
+    timer = threading.Timer(DAY, work)
+    timer.daemon = True
+    timer.start()
 
 
 def leave_moved(db, n):
@@ -887,20 +898,22 @@ def hide(body):
     return {"ok": True}
 
 
-def hide_template(body):
+def hide_template(account, body):
     """Hide a provided or shared template or exercise from everyone, or show it again."""
     template, hidden = text(body, "id"), body.get("hidden")
     if not isinstance(hidden, bool):
         raise ValueError
     with write_lock, database() as db:
-        if not PROVIDED_ID.fullmatch(template) and not db.execute(
-            "SELECT 1 FROM items WHERE owner=? AND id=? AND content IS NOT NULL", (COMMON, template)
-        ).fetchone():
+        row = db.execute("SELECT kind FROM items WHERE owner=? AND id=? AND content IS NOT NULL", (COMMON, template)).fetchone()
+        if not row and not PROVIDED_ID.fullmatch(template):
             raise ValueError
         if hidden:
-            db.execute("INSERT OR IGNORE INTO hidden_templates VALUES(?)", (template,))
+            changed = db.execute("INSERT OR IGNORE INTO hidden_templates VALUES(?)", (template,)).rowcount
         else:
-            db.execute("DELETE FROM hidden_templates WHERE id=?", (template,))
+            changed = db.execute("DELETE FROM hidden_templates WHERE id=?", (template,)).rowcount
+        if changed:
+            kind = row[0] if row else {"type": "biblio", "modele": "modeles", "cycle": "cyclesmodeles"}[template.split("-")[0]]
+            changes.note(db, account["name"], "hide" if hidden else "show", kind, None, changes.current(db, kind, template, COMMON), template)
     return {"ok": True}
 
 
@@ -920,6 +933,7 @@ def change_shared(account, body):
         if not db.execute("SELECT 1 FROM accounts WHERE n=? AND active=1 AND (admin=1 OR manager=1)", (account["id"],)).fetchone():
             raise Refused(403, "Request refused")
         row = db.execute("SELECT n, content FROM items WHERE owner=? AND kind=? AND id=?", (COMMON, kind, item_id)).fetchone()
+        before = json.loads(row[1]) if row and row[1] else None
         if action == "add":
             mine = body.get("move") is True and db.execute(
                 "SELECT n FROM items WHERE owner=? AND kind=? AND id=? AND content IS NOT NULL", (account["id"], kind, item_id)).fetchone()
@@ -959,6 +973,8 @@ def change_shared(account, body):
         count, size = db.execute("SELECT count(*), total(length(CAST(content AS BLOB))) FROM items WHERE owner=? AND content IS NOT NULL", (COMMON,)).fetchone()
         if action in ("add", "change", "restore") and (count > PUBLIC_ITEMS or size > PUBLIC_BYTES):
             raise Refused(507, "Too much shared content")
+        shared_id = item["id"] if action == "add" else body["id"]
+        changes.note(db, account["name"], action, kind, None if action == "add" else before, changes.current(db, kind, shared_id, COMMON), shared_id)
     return {"ok": True, "id": item["id"] if action == "add" else item_id}
 
 
@@ -1047,6 +1063,8 @@ def change_provided(kind, account, body):
         if len(content.encode()) > largest:
             raise ValueError
     with write_lock, database() as db:
+        shared_kind = {"exercise": "biblio", "session": "modeles"}[kind]
+        before = changes.current(db, shared_kind, item, COMMON)
         db.execute(f"INSERT OR IGNORE INTO {table}(id) VALUES(?)", (item,))
         if "deleted" in body:
             # Its changes are kept, to find them again if it is restored
@@ -1055,10 +1073,12 @@ def change_provided(kind, account, body):
             db.execute(f"UPDATE {table} SET content=? WHERE id=?", (content, item))
             count_draft(db, account["id"], body)
         db.execute(f"DELETE FROM {table} WHERE content IS NULL AND deleted=0")
+        action = ("delete" if deleted else "restore") if "deleted" in body else "change" if content else "reset"
+        changes.note(db, account["name"], action, shared_kind, before, changes.current(db, shared_kind, item, COMMON), item)
     return {"ok": True}
 
 
-def change_level(body):
+def change_level(account, body):
     """Store the goals of a level for everyone. Without goals, a provided level gets the values of the page back,
     and an added one disappears."""
     code, level = text(body, "code"), body.get("level")
@@ -1066,7 +1086,10 @@ def change_level(body):
         raise ValueError
     if level is None:
         with write_lock, database() as db:
+            before = changes.current(db, "niveaux", code)
             db.execute("DELETE FROM levels WHERE code=?", (code,))
+            after = changes.current(db, "niveaux", code)
+            changes.note(db, account["name"], "reset" if after else "delete", "niveaux", before, after, code)
         return {"ok": True}
     if not isinstance(level, dict):
         raise ValueError
@@ -1089,11 +1112,16 @@ def change_level(body):
         known = [row[0] for row in db.execute("SELECT code FROM levels")]
         if code not in known and len(known) >= MAX_LEVELS:
             raise Refused(507, "Too many levels")
+        before = changes.current(db, "niveaux", code)
         db.execute("INSERT OR REPLACE INTO levels VALUES(?,?)", (code, json.dumps(clean, ensure_ascii=False)))
+        was, hidden = bool(before and before.get("masque")), "masque" in clean
+        only_hidden = before and {**before, "masque": 0} == {**clean, "masque": 0}
+        changes.note(db, account["name"], "add" if not before else "change" if was == hidden or not only_hidden else "hide" if hidden else "show",
+                     "niveaux", before, clean, code)
     return {"ok": True}
 
 
-def change_sheet(body):
+def change_sheet(account, body):
     """Store the default texts of the safety page for everyone, in both languages. What is left out gets the text of the page back."""
     clean = {}
     for language in ("fr", "en"):
@@ -1111,23 +1139,27 @@ def change_sheet(body):
                 raise ValueError
             clean[language][key] = lines
     with write_lock, database() as db:
+        before = changes.current(db, "secu")
         for language, texts in clean.items():
             db.execute("INSERT OR REPLACE INTO sheet_texts VALUES(?,?)", (language, json.dumps(texts, ensure_ascii=False)))
+        changes.note(db, account["name"], "change" if any(clean.values()) else "reset", "secu", before, changes.current(db, "secu"))
     return {"ok": True}
 
 
-def change_goals_text(body):
+def change_goals_text(account, body):
     """Store the default text under the goals for everyone, in both languages. It can be empty. None gives the text of the page back."""
     texts = {language: body.get(language, 0) for language in ("fr", "en")}
     for content in texts.values():
         if content is not None and (not isinstance(content, str) or len(content) > GOALS_TEXT):
             raise ValueError
     with write_lock, database() as db:
+        before = changes.current(db, "avis")
         for language, content in texts.items():
             if content is None:
                 db.execute("DELETE FROM goals_texts WHERE language=?", (language,))
             else:
                 db.execute("INSERT OR REPLACE INTO goals_texts VALUES(?,?)", (language, content))
+        changes.note(db, account["name"], "reset" if set(texts.values()) == {None} else "change", "avis", before, changes.current(db, "avis"))
     return {"ok": True}
 
 
@@ -1155,20 +1187,24 @@ def create_admin(name):
 
 def read_all(owner):
     result = {kind: [] for kind in KINDS}
-    deleted = []
+    deleted, versions = [], {}
     with database() as db:
-        for kind, item_id, content in db.execute(
-            "SELECT kind, id, content FROM items WHERE owner=? ORDER BY n", (owner,)
+        watched = sharing.watched(db, owner) if ACCOUNTS else ()
+        for n, kind, item_id, content in db.execute(
+            "SELECT n, kind, id, content FROM items WHERE owner=? ORDER BY n", (owner,)
         ):
             if content is None:
                 deleted.append(f"{kind}/{item_id}")
             else:
                 result[kind].append(json.loads(content))
+                if n in watched:
+                    versions[item_id] = version_of(content)
         hidden = [row[0] for row in db.execute("SELECT id FROM items WHERE owner=? AND public=1 AND hidden=1", (owner,))]
         # Without accounts, everything is common to everyone, so the exact numbers are too
         uses = {"since": counted_since(db), "mine": read_uses(db, owner), **({} if ACCOUNTS else {"shared": read_uses(db, COMMON)})}
-    # "hidden": the reader's public sessions that the administrator has hidden from everyone else
-    return {**result, "supprimes": deleted, "uses": uses, **({"hidden": hidden} if ACCOUNTS else {})}
+    # "hidden": the reader's public sessions that the administrator has hidden from everyone else.
+    # "versions": of the sessions someone else can change. The phone sends back the one its changes were made from
+    return {**result, "supprimes": deleted, "uses": uses, **({"hidden": hidden, "versions": versions} if ACCOUNTS else {})}
 
 
 @lru_cache(maxsize=1)
@@ -1302,15 +1338,93 @@ def check_quota(db, owner, content, new):
             raise OverflowError
 
 
-def write(owner, kind, item_id, item, public=False):
-    """Store an item. None deletes it. The previous version is kept."""
+def write(owner, kind, item_id, item, public=False, seen=None, language="en"):
+    """Store an item. None deletes it. The previous version is kept.
+    "seen" is the version of a shared session that the phone had changed. Returns what the phone must know about such a session."""
     with write_lock, database() as db:
+        answer = {}
         if kind == "seances":
             # A reviewed proposal arrives as an ordinary session: Claude can no longer correct it
             mcp.remove(db, owner, item_id)
+            if item is None:
+                sharing.end(db, owner, item_id)
+            else:
+                item, answer = keep_both(db, owner, item_id, item, seen, language)
         store(db, owner, kind, item_id, None if item is None else compact(item), public)
         if item is not None:
             count_uses(db, owner, links_of(kind, item))
+        return answer
+
+
+def keep_both(db, owner, item_id, item, seen, language):
+    """What to store when the creator sends a session: theirs, unless someone else has changed it since they read it.
+    Their version is then kept as another session, and only what the other person does not see is taken from it."""
+    row = db.execute(
+        "SELECT i.n, i.content, e.account FROM items i LEFT JOIN session_edits e ON e.session=i.n WHERE i.owner=? AND i.kind='seances' AND i.id=?",
+        (owner, item_id)).fetchone()
+    if not row or row[1] is None:
+        return item, {}
+    n, current, editor = row
+    old, version = json.loads(current), version_of(current)
+    mine, theirs = sharing.common_part(item), sharing.common_part(old)
+    answer = {}
+    # A page from before sharing does not say what it has read
+    late = editor is not None and mine != theirs and seen != version and (seen is not None or editor != owner)
+    if late:
+        base = next((json.loads(content) for content, in db.execute("SELECT content FROM revisions WHERE item=? AND content IS NOT NULL ORDER BY n DESC", (n,))
+                     if version_of(content) == seen), None)
+        if not base or sharing.common_part(base) != mine:
+            # The same identifier if it is sent again, because the answer was lost
+            copy_id = hashlib.sha256(f"{n}:{compact(theirs)}:{compact(mine) if seen else ''}".encode()).hexdigest()[:12]
+            copy = {**mine, "id": copy_id, "titre": str(item.get("titre") or "") + (" (copie)" if language == "fr" else " (copy)")}
+            store(db, owner, "seances", copy_id, compact(copy))
+            answer["kept"] = copy
+        item = {**theirs, "ex": sharing.merge(old, theirs)["ex"] if isinstance(theirs.get("ex"), list) else theirs.get("ex"), **sharing.own_part(item)}
+        answer["item"] = item
+    elif editor is not None and mine != theirs:
+        sharing.note_edit(db, n, owner)
+    return item, {**answer, "v": version_of(compact(item))}
+
+
+def save_shared(account, body):
+    """A session changed by someone its creator lets change it. The creator finds the previous one in the earlier versions."""
+    new = sharing.read_session(body.get("item"))
+    with write_lock, database() as db:
+        n, owner, item_id, content, public = sharing.find_editable(db, account["id"], text(body, "ref"))
+        if version_of(content) != body.get("v"):
+            raise Refused(409, "Changed by someone else")
+        old = json.loads(content)
+        item = sharing.merge(old, new)
+        if item != old:
+            store(db, owner, "seances", item_id, compact(item), public)
+            sharing.note_edit(db, n, account["id"])
+            count_uses(db, account["id"], links_of("seances", body["item"]))
+    return {"ok": True}
+
+
+def share(account, action, body):
+    """Who has access to a session. The creator always receives the list as it is now."""
+    refusal = None
+    with write_lock, database() as db:
+        if action == "answer":
+            if not isinstance(body.get("accepted"), bool):
+                raise ValueError
+            sharing.answer(db, account["id"], text(body, "ref"), body["accepted"])
+            return {"ok": True}
+        item_id, edit = text(body, "id"), body.get("edit")
+        if action == "people":
+            sharing.find_session(db, account["id"], item_id)
+        elif edit is not None and not isinstance(edit, bool) or action == "invite" and edit is None:
+            raise ValueError
+        elif action == "invite":
+            refusal = sharing.invite(db, account["id"], item_id, text(body, "who", 254), edit, mailer.ENABLED)
+        else:
+            sharing.change_access(db, account["id"], item_id, text(body, "ref"), edit)
+        shared = sharing.describe(db, account["id"]).get(item_id, {"people": []})
+    # Raised here, so that the try is counted
+    if refusal:
+        raise refusal
+    return {**shared, "address": mailer.ENABLED}
 
 
 def store(db, owner, kind, item_id, content, public=False):
@@ -1545,7 +1659,9 @@ class Handler(BaseHTTPRequestHandler):
         with database() as db:
             # Read even when the connector is off: what was received can still be reviewed
             account["claude"], proposals = mcp.describe(db, account["id"]), mcp.proposals(db, account["id"])
-        self.reply(200, {**read_all(account["id"]), "account": account, "proposals": proposals, "page": page()[1]})
+            shared = {"sharing": sharing.describe(db, account["id"]), "received": sharing.received(db, account["id"], version_of),
+                      "invitations": sharing.invitations(db, account["id"])}
+        self.reply(200, {**read_all(account["id"]), **shared, "account": account, "proposals": proposals, "page": page()[1]})
 
     def do_GET(self):
         path = urllib.parse.urlsplit(self.path).path
@@ -1571,6 +1687,16 @@ class Handler(BaseHTTPRequestHandler):
                 if not manages(account):
                     return self.reply(403, {"error": "Request refused"})
                 return self.reply(200, {"items": read_versions(COMMON, history[1], history[2]), "account": account["id"]})
+            log = re.fullmatch(r"/api/log(?:/([0-9]{1,15}))?", path)
+            if log and ACCOUNTS:
+                if not manages(self.account()):
+                    return self.reply(403, {"error": "Request refused"})
+                query = urllib.parse.parse_qs(urllib.parse.urlsplit(self.path).query)
+                before = query.get("before", [""])[0]
+                with database() as db:
+                    found = changes.read_one(db, int(log[1])) if log[1] else changes.read_page(
+                        db, int(before) if re.fullmatch(r"[0-9]{1,15}", before) else None, "safety" in query)
+                return self.reply(200, found) if found else self.reply(404, {"error": "Not found"})
             if path == "/api/public" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_public(account["id"], manages(account)) if account else read_public(SHARED, False))
@@ -1782,6 +1908,10 @@ class Handler(BaseHTTPRequestHandler):
                 return self.reply(200, accept_messages(account, body))
             if action == "names":
                 return self.reply(200, change_names(account, body))
+            if action in ("invite", "access", "people", "answer"):
+                return self.reply(200, share(account, action, body))
+            if action == "save":
+                return self.reply(200, save_shared(account, body))
             if action == "write" and account["admin"]:
                 return self.reply(200, write_to(body))
             if action == "testmail" and account["admin"]:
@@ -1789,7 +1919,7 @@ class Handler(BaseHTTPRequestHandler):
             if action == "hide" and manages(account):
                 return self.reply(200, hide(body))
             if action == "template" and manages(account):
-                return self.reply(200, hide_template(body))
+                return self.reply(200, hide_template(account, body))
             if action == "exercise" and manages(account):
                 return self.reply(200, change_provided("exercise", account, body))
             if action == "sessiontemplate" and manages(account):
@@ -1797,11 +1927,11 @@ class Handler(BaseHTTPRequestHandler):
             if action == "shared" and manages(account):
                 return self.reply(200, change_shared(account, body))
             if action == "level" and manages(account):
-                return self.reply(200, change_level(body))
+                return self.reply(200, change_level(account, body))
             if action == "sheet" and manages(account):
-                return self.reply(200, change_sheet(body))
+                return self.reply(200, change_sheet(account, body))
             if action == "goalstext" and manages(account):
-                return self.reply(200, change_goals_text(body))
+                return self.reply(200, change_goals_text(account, body))
             if action in ("create", "link", "activate", "refuse", "deactivate", "reactivate", "promote", "demote", "appoint", "dismiss") and account["admin"]:
                 return self.reply(200, manage(account, action, body))
             self.reply(403, {"error": "Request refused"})
@@ -1863,12 +1993,13 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError
                 # Only sessions are made public this way. What is shared with everyone has its own request: see change_shared
                 public = bool(ACCOUNTS) and target[1] == "seances" and item.get("public") is True
+            answer = {}
             if refused:
                 with write_lock, database() as db:
                     mcp.remove(db, owner, target[2])
             else:
-                write(owner, target[1], target[2], item, public)
-            self.reply(200, {"ok": True})
+                answer = write(owner, target[1], target[2], item, public, self.headers.get("X-Apnea-Deck-Version"), self.headers.get("X-Apnea-Deck-Language"))
+            self.reply(200, {"ok": True, **answer})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})
         except OverflowError:
@@ -1903,4 +2034,5 @@ if __name__ == "__main__":
     if mcp.asked() and not CLAUDE:
         print("The connector for Claude stays off:", mcp.problem(ACCOUNTS), flush=True)
     mailer.start()
+    erase_daily()
     server.serve_forever()
