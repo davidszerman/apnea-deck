@@ -1655,6 +1655,11 @@ def levels():
             field(page, ".niv label:text-is('AP')").click()
             assert page.locator(".buts h3").all_inner_texts() == ["Objectifs AP", "Objectifs IE"]
             assert page.locator(".buts .avis").count() == 1
+            # On the page of the session, the safety page is between the goals and the schedule
+            page.click("text=Voir la séance")
+            assert page.evaluate("document.querySelector('.buts').nextElementSibling.innerText") == "Page sécurité"
+            assert page.evaluate("document.querySelector('#horaire').previousElementSibling.innerText") == "Page sécurité"
+            page.click("#actions >> text=Modifier")
             assert page.evaluate("document.documentElement.scrollWidth") <= 384, "No sideways scrolling"
             shot(page, "levels-session", full_page=True)
 
@@ -3053,9 +3058,17 @@ def cycles():
             open_one()
             assert shown() == ["Modifier", "Imprimer", "⋯"] and not a.locator("#plus").is_visible()
             a.click("#actions >> text=⋯")
-            assert a.locator("#plus button:visible").all_inner_texts() == ["Dupliquer", "Enregistrer comme modèle", "Copier le texte", "Page sécurité", "Supprimer la séance"]
-            action(a, "Page sécurité")
+            assert a.locator("#plus button:visible").all_inner_texts() == ["Dupliquer", "Enregistrer comme modèle", "Copier le texte", "Supprimer la séance"]
             step_back(a)
+            # The safety page does not need the three dots: it is between the goals and the schedule
+            open_one()
+            safety = a.locator("button:text-is('Page sécurité')")
+            assert safety.count() == 1 and safety.is_visible() and not a.locator("#plus").is_visible()
+            assert a.evaluate("document.querySelector('#horaire').previousElementSibling.innerText") == "Page sécurité"
+            safety.click()
+            assert a.locator("#se-avant").count() == 1
+            step_back(a)
+            assert a.locator("#horaire").count() == 1
             action(a, "Copier le texte")
             assert "One" in a.input_value("#tx")
             step_back(a)
