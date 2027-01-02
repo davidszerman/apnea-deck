@@ -59,6 +59,7 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Optional accounts**: give each instructor private sessions, debriefs and exercises, protected by a password.
 - **Optional OIDC sign-in**: with accounts, use an identity provider such as Authentik in addition to passwords.
 - **Public sessions**: with accounts, share a session with everyone. Only its creator can edit it, and other accounts can duplicate it.
+- **Optional Claude connector**: with accounts, ask Claude for a session or a whole cycle and find it in the app. Nothing it prepares can be started, printed or shared before an instructor has reviewed it. Off by default.
 - **QR code and link**: open a public session on another phone, without an account.
 - **Earlier versions**: bring back a previous version of a session, template, saved exercise, debrief or cycle, or a deleted one.
 - **Export and import**: all your data in one file. An import never overwrites anything.
@@ -82,7 +83,7 @@ Apnea Deck is an organisation tool. It does not monitor divers and does not repl
 
 - A single web page, installable on the phone's home screen with “Install the app”, in the settings.
 - A small server written in Python using only the standard library, with a SQLite database.
-- Self-hosted with Docker. No third-party service, no tracking. The only exception is the “Google Calendar” button: when tapped, it sends the title, the times and the programme of the session to Google.
+- Self-hosted with Docker. No third-party service, no tracking. There are two exceptions. The “Google Calendar” button, when tapped, sends the title, the times and the programme of the session to Google. The [Claude connector](#claude-connector), off by default, lets Claude read the content of an account whose owner has allowed it.
 
 **There is no login by default.** Anyone who can reach the address can read and edit the sessions. If that is not what you want, turn on [accounts](#accounts) or put the app behind an authenticating reverse proxy.
 
@@ -131,6 +132,7 @@ Settings under `environment:` in `compose.yaml` still work, and win over the sam
 | `APNEA_DECK_REGISTRATION` | `approval` | Who can create an account: `open`, `approval` or `closed` |
 | `APNEA_DECK_SMTP_HOST` | empty | Mail server for the account e-mails, see [below](#account-e-mails) |
 | `APNEA_DECK_OIDC_ISSUER` | empty | Identity provider, see [below](#sign-in-with-oidc) |
+| `APNEA_DECK_CLAUDE` | off | `1` lets people connect Claude to their account, see [below](#claude-connector) |
 
 ## Accounts
 
@@ -219,6 +221,36 @@ Off by default. People can sign in with an existing OpenID Connect provider, suc
 - **Blocking someone at the provider** does not sign them out of the app: deactivate their account too. Signing out of the app does not sign out of the provider.
 - **If signing in fails**, `docker logs apnea-deck` gives the reason.
 
+## Claude connector
+
+Off by default. Each person can let [Claude](https://claude.com), Anthropic's AI assistant, read the content of their own account and propose sessions. The app becomes a custom connector for Claude (a remote MCP server). It needs accounts, and a public address in HTTPS. Without them it stays off, and `docker logs apnea-deck` says why. The rest of the app needs no external service.
+
+| Variable | Default | Purpose |
+|---|---|---|
+| `APNEA_DECK_CLAUDE` | off | `1` turns the connector on |
+| `APNEA_DECK_URL` | empty | Public address of the app, in HTTPS and without a path. The same as for the e-mails |
+
+1. Set these variables and restart.
+2. Claude connects from Anthropic's servers, not from the phone. If a firewall or a filter stands in front of the app, let in the [addresses published by Anthropic](https://platform.claude.com/docs/en/api/ip-addresses). All the customers of Anthropic share them, so they do not replace the sign-in.
+3. If a reverse proxy asks for its own sign-in, leave out `/mcp`, `/.well-known/oauth-protected-resource`, `/.well-known/oauth-authorization-server`, `/oauth/register` and `/oauth/token`.
+4. Each person then adds a custom connector in Claude, under “Customize”, “Connectors”, with `APNEA_DECK_URL` followed by `/mcp`, for example `https://apnea.example.org/mcp`. Claude opens the app: they sign in as usual, then tap “Allow”. There is no key to copy.
+
+| | Without the debrief box | With the box |
+|---|---|---|
+| Read one's own sessions and cycles, without the name of the instructor | Yes | Yes |
+| Read one's own, provided and shared exercises and templates, and the goals of the levels | Yes | Yes |
+| Read one's own debriefs: steps, durations and remarks, never the incidents | No | Yes |
+| Propose a session or a new cycle, correct a proposal not reviewed yet | Yes | Yes |
+| Change, delete or publish a session, change shared content or safety texts, see the accounts | No | No |
+
+- **Privacy**: what Claude reads leaves the server and goes to Anthropic. Student names and health information must not be written in the app, nor in the conversation with Claude.
+- **Review**: what Claude prepares arrives under “To review”, apart from the sessions. The server checks the format, not whether a session is safe: the instructor has to read it all and adapt it to the group. The introduction and its safety instructions are always added by the app.
+- **Administrators and content managers** have the same limits: Claude never gets their extra rights.
+- **End of the access**: “Turn off the access”, in “My account”. It also ends after 90 days without use, when the password changes or is reset, and when the account is deactivated. An account has one access at a time: connecting Claude again replaces it.
+- **Turning the connector off** ends every access. Proposals already received can still be reviewed.
+- **Limits**: 50 proposals waiting and 100 writes a day for each account. Proposals count in its storage.
+
+
 ## Development
 
 ```sh
@@ -226,6 +258,8 @@ APNEA_DECK_DATA=./data python3 app/server.py
 python3 -m unittest discover tests
 python3 tests/browser.py   # needs Playwright
 ```
+
+`app/provided.json` repeats the exercises, templates and goals of the page, for the Claude connector. After changing them in the page, run `python3 tests/provided.py`. The browser tests check that it is up to date.
 
 Pushing a tag such as `v1.0.0` publishes the image to `ghcr.io`, then updates the [demo](#demo) on GitHub Pages.
 
