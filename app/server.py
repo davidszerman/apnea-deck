@@ -29,9 +29,12 @@ FILES = {
     "/sw.js": ("sw.js", "text/javascript; charset=utf-8"),
     "/manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),
     "/icon.svg": ("icon.svg", "image/svg+xml"),
+    # Made from icon.svg: the iPhone and some Android launchers need images. "maskable" leaves a margin for a round icon.
+    **{f"/{name}.png": (f"{name}.png", "image/png") for name in ("apple-touch-icon", "icon-192", "icon-512", "icon-maskable-512")},
 }
-# Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles
-KINDS = ("seances", "biblio", "bilans", "modeles", "cycles")
+# Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles,
+# and one item with the favourite and recent exercises
+KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes")
 # Kinds that can be shared with everyone
 TEMPLATE_KINDS = ("modeles", "biblio")
 # Goals of a level and their highest value: metres, seconds, or a number of breath-holds.
@@ -47,6 +50,12 @@ DISCIPLINES = ("statique", "dynamique", "deux")
 INTRODUCTION = "type-1"
 # Longest text under the goals
 GOALS_TEXT = 200
+# Below this number, the use count of shared content is only given to who manages it: on a small server, "1" could tell who used it
+FEW_USES = 5
+# Link from a copy to what it was made from: "m" for one's own content, "c" for what is shared with everyone
+LINK = re.compile(r"([mc])/(biblio|modeles)/([a-z0-9-]{1,40})")
+# An account cannot fill the disk with invented copies: past this number, they are stored but no longer counted
+MAX_COUNTED, COUNTED_STEPS = 20_000, 200
 MAX_BYTES, MAX_ITEMS, REVISIONS = 200_000, 3000, 20
 # Fields of the safety page of the printed sheet. Only the last two can be empty.
 SHEET_FIELDS, SHEET_OPTIONAL, SHEET_TEXT = ("prerequis", "avant", "pendant", "sortie", "probleme", "aCote", "notes"), ("aCote", "notes"), 1000
@@ -140,7 +149,16 @@ CREATE TABLE IF NOT EXISTS sheet_texts(language TEXT PRIMARY KEY, content TEXT N
 CREATE TABLE IF NOT EXISTS goals_texts(language TEXT PRIMARY KEY, content TEXT NOT NULL);
 -- Accounts linked to an identity provider: its address and its technical identifier, nothing else
 CREATE TABLE IF NOT EXISTS identities(
-  account INTEGER PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE(issuer, subject));""")
+  account INTEGER PRIMARY KEY, issuer TEXT NOT NULL, subject TEXT NOT NULL, UNIQUE(issuer, subject));
+-- How many times each exercise and template was used: a total and the month of the last use, never who nor where.
+-- "since" is the day it was added, or NULL if it is older than this table. The row without a kind gives the day the count started.
+CREATE TABLE IF NOT EXISTS uses(
+  owner INTEGER NOT NULL, kind TEXT NOT NULL, id TEXT NOT NULL, since TEXT, total INTEGER NOT NULL DEFAULT 0, last TEXT,
+  PRIMARY KEY(owner, kind, id)) WITHOUT ROWID;
+-- Identifiers of the copies already counted, so that each one counts once. What they were made from is not kept here.
+CREATE TABLE IF NOT EXISTS counted(
+  owner INTEGER NOT NULL, copy TEXT NOT NULL, PRIMARY KEY(owner, copy)) WITHOUT ROWID;""")
+        db.execute("INSERT OR IGNORE INTO uses(owner, kind, id, since) VALUES(?,'','',?)", (SHARED, today()))
         if "owner" not in [column[1] for column in db.execute("PRAGMA table_info(items)")]:
             # Database from before accounts: SQLite cannot change a UNIQUE rule, so the table is rebuilt
             db.executescript("""
@@ -198,13 +216,29 @@ def leave_moved(db, n):
     db.execute("UPDATE items SET content=NULL, public=1 WHERE n=?", (n,))
 
 
+def today():
+    return datetime.now(timezone.utc).date().isoformat()
+
+
+def without_links(item):
+    """An item without what it was made from, for other people."""
+    item = {k: v for k, v in item.items() if k != "issu"}
+    if isinstance(item.get("ex"), list):
+        item["ex"] = [without_links(e) if isinstance(e, dict) else e for e in item["ex"]]
+    return item
+
+
 def compact(item):
     return json.dumps(item, ensure_ascii=False, separators=(",", ":"))
 
 
+def shareable(item):
+    return without_links({k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")})
+
+
 def common_item(db, kind, item):
     """A shared copy of an item: without the name of the instructor or its private fields, and with an id that nothing else uses."""
-    item = {k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")}
+    item = shareable(item)
     taken = db.execute("SELECT 1 FROM items WHERE owner=? AND kind=? AND id=?", (COMMON, kind, item["id"])).fetchone()
     if taken or PROVIDED_ID.fullmatch(item["id"]):
         item["id"] = secrets.token_hex(6)
@@ -223,12 +257,75 @@ def claim_shared(db):
             "SELECT content FROM items WHERE owner=? AND kind=? AND id=?", (admin, kind, item_id)
         ).fetchone()
         if existing:
-            if content is None or existing[0] == content:
+            if content is None or existing[0] == content or kind == "reperes":
                 continue
             # Both versions are kept
             item_id = secrets.token_hex(6)
             content = json.dumps({**json.loads(content), "id": item_id}, ensure_ascii=False, separators=(",", ":"))
         db.execute("UPDATE items SET owner=?, id=?, content=? WHERE n=?", (admin, item_id, content, n))
+    for kind, item_id in db.execute("SELECT kind, id FROM uses WHERE owner=? AND kind!=''", (SHARED,)).fetchall():
+        move_uses(db, kind, (SHARED, item_id), (admin, item_id))
+    db.execute("INSERT OR IGNORE INTO counted SELECT ?, copy FROM counted WHERE owner=?", (admin, SHARED))
+    db.execute("DELETE FROM counted WHERE owner=?", (SHARED,))
+
+
+def move_uses(db, kind, old, new):
+    """The count follows an exercise or a template that changes owner."""
+    row = db.execute("SELECT since, total, last FROM uses WHERE owner=? AND kind=? AND id=?", (old[0], kind, old[1])).fetchone()
+    db.execute("DELETE FROM uses WHERE owner=? AND kind=? AND id=?", (old[0], kind, old[1]))
+    since, total, last = row or (None, 0, None)
+    db.execute(
+        "INSERT INTO uses(owner, kind, id, since, total, last) VALUES(?,?,?,?,?,?) ON CONFLICT DO UPDATE "
+        "SET since=excluded.since, total=total+excluded.total, last=nullif(max(coalesce(last, ''), coalesce(excluded.last, '')), '')",
+        (new[0], kind, new[1], since, total, last),
+    )
+
+
+def count_uses(db, owner, links):
+    """Count what these copies, (identifier, link) pairs, were made from. A copy that is already known does not count again."""
+    links = [(copy, LINK.fullmatch(link)) for copy, link in links[:COUNTED_STEPS]
+             if isinstance(copy, str) and isinstance(link, str) and 0 < len(copy) <= 40]
+    for copy, link in links:
+        if not link or db.execute("SELECT 1 FROM counted WHERE owner=? AND copy=?", (owner, copy)).fetchone():
+            continue
+        if db.execute("SELECT count(*) FROM counted WHERE owner=?", (owner,)).fetchone()[0] >= MAX_COUNTED:
+            return
+        scope, kind, item_id = link.groups()
+        target = owner if scope == "m" else COMMON
+        row = db.execute("SELECT content, public FROM items WHERE owner=? AND kind=? AND id=?", (target, kind, item_id)).fetchone()
+        if scope == "m" and row and row[0] is None and row[1]:
+            # Moved to the shared content since the copy was made, for example on a phone without a network
+            target = COMMON
+        elif scope == "c" and not row and not re.fullmatch(("type" if kind == "biblio" else "modele") + "-[0-9]{1,3}", item_id):
+            continue
+        db.execute("INSERT INTO counted VALUES(?,?)", (owner, copy))
+        db.execute(
+            "INSERT INTO uses(owner, kind, id, total, last) VALUES(?,?,?,1,?) "
+            "ON CONFLICT DO UPDATE SET total=total+1, last=excluded.last", (target, kind, item_id, today()[:7]))
+
+
+def links_of(kind, item):
+    """What an item and its exercises were made from. In a debrief, only the exercises added during the session have a link."""
+    steps = item.get("et" if kind == "bilans" else "ex")
+    return [(x.get("id"), x.get("issu")) for x in [item, *(steps if isinstance(steps, list) else [])] if isinstance(x, dict) and "issu" in x]
+
+
+def count_draft(db, owner, body):
+    """Exercises chosen for a shared template. They are sent beside it, because what is shared keeps no link."""
+    links = body.get("uses")
+    if isinstance(links, list):
+        count_uses(db, owner, links_of("modeles", {"ex": links}))
+
+
+def read_uses(db, owner, exact=True):
+    """Totals of the content of an owner: [total, month of the last use, day it was added]. Small totals are left out if they are not exact."""
+    rows = db.execute("SELECT kind, id, total, last, since FROM uses WHERE owner=? AND kind!='' ORDER BY kind, id", (owner,))
+    return {f"{kind}/{item_id}": [total if exact or total >= FEW_USES else None, last if exact else None, since]
+            for kind, item_id, total, last, since in rows if exact or total >= FEW_USES or since}
+
+
+def counted_since(db):
+    return db.execute("SELECT since FROM uses WHERE owner=? AND kind=''", (SHARED,)).fetchone()[0]
 
 
 def fingerprint(token):
@@ -801,6 +898,7 @@ def change_shared(account, body):
             store(db, COMMON, kind, item["id"], compact(item))
             if mine:
                 leave_moved(db, mine[0])
+                move_uses(db, kind, (account["id"], item_id), (COMMON, item["id"]))
         elif action == "restore":
             last = row and row[1] is None and db.execute(
                 "SELECT r.content FROM revisions r JOIN items i ON i.n=r.item WHERE i.n=? AND i.public=0 AND r.content IS NOT NULL ORDER BY r.n DESC LIMIT 1",
@@ -813,8 +911,8 @@ def change_shared(account, body):
             if not row or row[1] is None or version_of(row[1]) != body.get("v"):
                 raise Refused(409, "Changed by someone else")
             if action == "change":
-                item = {k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")}
-                store(db, COMMON, kind, item_id, compact(item))
+                store(db, COMMON, kind, item_id, compact(shareable(item)))
+                count_draft(db, account["id"], body)
             elif action == "delete":
                 store(db, COMMON, kind, item_id, None)
             else:
@@ -822,6 +920,7 @@ def change_shared(account, body):
                 new_id = secrets.token_hex(6) if mine and mine[0] is not None else item_id
                 store(db, account["id"], kind, new_id, compact({**json.loads(row[1]), "id": new_id}))
                 leave_moved(db, row[0])
+                move_uses(db, kind, (COMMON, item_id), (account["id"], new_id))
                 item_id = new_id
             if action != "change":
                 db.execute("DELETE FROM hidden_templates WHERE id=?", (body["id"],))
@@ -899,7 +998,7 @@ PROVIDED = {
 }
 
 
-def change_provided(kind, body):
+def change_provided(kind, account, body):
     """Change a provided exercise or session template for everyone, in both languages, or delete it, or undo either.
     "base" is the provided one the change was made from: the page compares it with its own after an update."""
     table, pattern, read, largest = PROVIDED[kind]
@@ -921,6 +1020,7 @@ def change_provided(kind, body):
             db.execute(f"UPDATE {table} SET deleted=? WHERE id=?", (deleted, item))
         else:
             db.execute(f"UPDATE {table} SET content=? WHERE id=?", (content, item))
+            count_draft(db, account["id"], body)
         db.execute(f"DELETE FROM {table} WHERE content IS NULL AND deleted=0")
     return {"ok": True}
 
@@ -1032,8 +1132,10 @@ def read_all(owner):
             else:
                 result[kind].append(json.loads(content))
         hidden = [row[0] for row in db.execute("SELECT id FROM items WHERE owner=? AND public=1 AND hidden=1", (owner,))]
+        # Without accounts, everything is common to everyone, so the exact numbers are too
+        uses = {"since": counted_since(db), "mine": read_uses(db, owner), **({} if ACCOUNTS else {"shared": read_uses(db, COMMON)})}
     # "hidden": the reader's public sessions that the administrator has hidden from everyone else
-    return {**result, "supprimes": deleted, **({"hidden": hidden} if ACCOUNTS else {})}
+    return {**result, "supprimes": deleted, "uses": uses, **({"hidden": hidden} if ACCOUNTS else {})}
 
 
 @lru_cache(maxsize=1)
@@ -1054,7 +1156,7 @@ PRIVATE_FIELDS = ("date", "faite", "nageurs", "couloirs", "t25", "prep", "repris
 
 
 def shown_to_others(content):
-    return {k: v for k, v in json.loads(content).items() if k not in PRIVATE_FIELDS}
+    return without_links({k: v for k, v in json.loads(content).items() if k not in PRIVATE_FIELDS})
 
 
 def read_public(reader, manages):
@@ -1114,8 +1216,9 @@ def read_templates(manages=False):
         levels = [{"code": code, **json.loads(content)} for code, content in db.execute("SELECT * FROM levels ORDER BY code")]
         sheet = {language: json.loads(content) for language, content in db.execute("SELECT * FROM sheet_texts ORDER BY language")}
         goals_text = dict(db.execute("SELECT * FROM goals_texts ORDER BY language").fetchall())
+        uses = {"since": counted_since(db), "exact": bool(manages), "shared": read_uses(db, COMMON, manages)}
     return {"items": items, **({"gone": gone} if manages else {}), "hidden": hidden, "exercises": provided["exercise"], "sessions": provided["session"],
-            "levels": levels, "sheet": sheet, "goalsText": goals_text}
+            "levels": levels, "sheet": sheet, "goalsText": goals_text, "uses": uses}
 
 
 def read_versions(owner, kind, item_id):
@@ -1163,10 +1266,12 @@ def check_quota(db, owner, content, new):
             raise OverflowError
 
 
-def write(owner, kind, item_id, content, public=False):
-    """Store an item. A content of None deletes it. The previous version is kept."""
+def write(owner, kind, item_id, item, public=False):
+    """Store an item. None deletes it. The previous version is kept."""
     with write_lock, database() as db:
-        store(db, owner, kind, item_id, content, public)
+        store(db, owner, kind, item_id, None if item is None else compact(item), public)
+        if item is not None:
+            count_uses(db, owner, links_of(kind, item))
 
 
 def store(db, owner, kind, item_id, content, public=False):
@@ -1192,6 +1297,11 @@ def store(db, owner, kind, item_id, content, public=False):
             "INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,?,?)",
             (owner, kind, item_id, content, now, public),
         )
+        if kind in TEMPLATE_KINDS:
+            # The day it was added, so that it is not judged too early
+            db.execute(
+                "INSERT INTO uses(owner, kind, id, since) VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET since=excluded.since",
+                (owner, kind, item_id, now[:10]))
 
 
 def manages(account):
@@ -1441,9 +1551,9 @@ class Handler(BaseHTTPRequestHandler):
             if action == "template" and manages(account):
                 return self.reply(200, hide_template(body))
             if action == "exercise" and manages(account):
-                return self.reply(200, change_provided("exercise", body))
+                return self.reply(200, change_provided("exercise", account, body))
             if action == "sessiontemplate" and manages(account):
-                return self.reply(200, change_provided("session", body))
+                return self.reply(200, change_provided("session", account, body))
             if action == "shared" and manages(account):
                 return self.reply(200, change_shared(account, body))
             if action == "level" and manages(account):
@@ -1489,15 +1599,14 @@ class Handler(BaseHTTPRequestHandler):
             # The phone says whose data it is sending: it must never land in another account
             if self.headers.get("X-Apnea-Deck-Account", "") != (str(owner) if ACCOUNTS else ""):
                 return self.reply(409, {"error": "Another account is signed in"})
-            content, public = None, False
+            item, public = None, False
             if self.command == "PUT":
                 item = json.loads(body)
                 if not isinstance(item, dict) or item.get("id") != target[2]:
                     raise ValueError
-                content = json.dumps(item, ensure_ascii=False, separators=(",", ":"))
                 # Only sessions are made public this way. What is shared with everyone has its own request: see change_shared
                 public = bool(ACCOUNTS) and target[1] == "seances" and item.get("public") is True
-            write(owner, target[1], target[2], content, public)
+            write(owner, target[1], target[2], item, public)
             self.reply(200, {"ok": True})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})

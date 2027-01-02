@@ -86,6 +86,19 @@ class ServerTest(ServerCase):
         for path in ("/server.py", "/../server.py", "/apnea-deck.db"):
             self.assertEqual(self.request("GET", path)[0], 404, path)
 
+    def test_icons(self):
+        """Each image has the size that is announced, and is served as a PNG."""
+        manifest = json.loads(self.request("GET", "/manifest.webmanifest")[1])
+        sizes = {icon["src"]: int(icon["sizes"].split("x")[0]) for icon in manifest["icons"] if icon["type"] == "image/png"}
+        self.assertEqual(sorted(sizes.values()), [192, 512, 512])
+        self.assertEqual([i["src"] for i in manifest["icons"] if i.get("purpose") == "maskable"], ["/icon-maskable-512.png"])
+        for path, size in {**sizes, "/apple-touch-icon.png": 180}.items():
+            with self.open(self.url + path) as answer:
+                content = answer.read()
+                self.assertEqual(answer.headers["Content-Type"], "image/png")
+            self.assertEqual(content[:8], b"\x89PNG\r\n\x1a\n")
+            self.assertEqual((int.from_bytes(content[16:20]), int.from_bytes(content[20:24])), (size, size), path)
+
     def test_create_update_delete(self):
         self.assertEqual(self.request("PUT", "/api/seances/a", {"id": "a", "titre": "One"})[0], 200)
         self.assertEqual(self.request("PUT", "/api/seances/a", {"id": "a", "titre": "Two"})[0], 200)
@@ -165,10 +178,10 @@ class AccountsTest(ServerCase):
         status, body = self.request("GET", path, headers={"Cookie": cookie})
         return json.loads(body) if status == 200 else status
 
-    def put(self, cookie, item, owner=None, method="PUT"):
+    def put(self, cookie, item, owner=None, method="PUT", kind="seances"):
         owner = owner or self.get(cookie)["account"]["id"]
         headers = {**HEADER, "Cookie": cookie, "X-Apnea-Deck-Account": str(owner)}
-        return self.request(method, "/api/seances/" + item["id"], item, headers)[0]
+        return self.request(method, f"/api/{kind}/" + item["id"], item, headers)[0]
 
     def test_accounts_are_separate(self):
         self.assertEqual(self.post("register", {"name": "bob", "password": PASSWORD})[0], 503)
@@ -672,6 +685,95 @@ class AccountsTest(ServerCase):
             if status == 200:
                 status = change(david, "add", f"big{i}", item={"id": f"big{i}", "nom": "x" * 150_000})[0]
         self.assertEqual((status, len(items()) - len(before)), (507, 3), "Nobody would receive what does not fit")
+
+    def test_use_count(self):
+        admin = self.admin()
+        for name in ("alice", "bob"):
+            self.post("register", {"name": name, "password": PASSWORD})
+        alice, bob = (self.post("login", {"name": n, "password": PASSWORD})[2] for n in ("alice", "bob"))
+        mine = lambda who: self.get(who)["uses"]["mine"]
+        shared = lambda who="": self.get(who, "/api/templates")["uses"]
+        month = time.strftime("%Y-%m", time.gmtime())
+        today = time.strftime("%Y-%m-%d", time.gmtime())
+
+        # The session arrives before the exercise it was made from: both are new
+        steps = [{"id": "s1", "nom": "A", "issu": "m/biblio/e1"}, {"id": "s2", "nom": "B", "issu": "c/biblio/type-3"}, {"id": "s3", "nom": "C"}]
+        session = {"id": "one", "titre": "S", "issu": "c/modeles/modele-1", "public": True, "ex": steps}
+        self.put(alice, session)
+        self.put(alice, {"id": "e1", "nom": "A"}, kind="biblio")
+        self.assertEqual(mine(alice), {"biblio/e1": [1, month, today]})
+        self.assertEqual(mine(bob), {})
+        self.assertEqual(shared(admin)["shared"], {"biblio/type-3": [1, month, None], "modeles/modele-1": [1, month, None]})
+        self.assertTrue(shared(admin)["exact"])
+        self.assertEqual(shared(admin)["since"], today)
+        for reader in (alice, bob, ""):
+            self.assertEqual((shared(reader)["shared"], shared(reader)["exact"]), ({}, False), "A small total is not given")
+
+        # The same copies again, changed, deleted and restored: nothing more
+        self.put(alice, {**session, "titre": "T"})
+        self.put(alice, session, method="DELETE")
+        self.put(alice, session)
+        self.assertEqual(mine(alice)["biblio/e1"][0], 1)
+        # The link stays in the owner's own sessions
+        public = self.get(bob, "/api/public"), self.get("", "/api/public/alice/one")
+        self.assertNotIn("issu", json.dumps(public))
+        self.assertIn("issu", json.dumps(self.get(alice)["seances"]))
+
+        # An account cannot count for another one, nor for something that does not exist
+        self.put(bob, {"id": "two", "ex": [
+            {"id": "b1", "issu": "m/biblio/e1"}, {"id": "b2", "issu": "c/biblio/e1"}, {"id": "b3", "issu": "c/biblio/modele-1"},
+            {"id": "b4", "issu": "c/seances/one"}, {"id": "b5", "issu": 3}, {"id": {}, "issu": "c/biblio/type-3"}, "x"]})
+        self.assertEqual(mine(alice)["biblio/e1"][0], 1)
+        self.assertEqual(list(shared(admin)["shared"]), ["biblio/type-3", "modeles/modele-1"])
+
+        # From 5 uses, everyone sees the number, but not the month
+        for n in range(3):
+            self.put(bob, {"id": f"d{n}", "et": [{"id": f"t{n}", "issu": "c/biblio/type-3"}, {"id": f"u{n}"}]}, kind="bilans")
+        self.assertEqual(shared()["shared"], {})
+        self.put(bob, {"id": "m1", "ex": [{"id": "t9", "issu": "c/biblio/type-3"}]}, kind="modeles")
+        self.assertEqual(shared()["shared"], {"biblio/type-3": [5, None, None]})
+
+        # The count follows an exercise that is shared, used there, then taken back
+        self.put(admin, {"id": "x1", "nom": "X", "issu": "c/biblio/type-4"}, kind="biblio")
+        self.put(admin, {"id": "three", "ex": [{"id": "a1", "issu": "m/biblio/x1"}]})
+        item = {"id": "x1", "nom": "X", "issu": "c/biblio/type-4"}
+        self.post("shared", {"action": "add", "kind": "biblio", "id": "x1", "item": item, "move": True}, admin)
+        # Made on another phone before it was moved
+        self.put(admin, {"id": "four", "ex": [{"id": "a2", "issu": "m/biblio/x1"}]})
+        self.put(bob, {"id": "five", "ex": [{"id": "b9", "issu": "c/biblio/x1"}]})
+        self.assertEqual(shared(admin)["shared"]["biblio/x1"], [3, month, today])
+        self.assertEqual(shared(bob)["shared"]["biblio/x1"], [None, None, today])
+        self.assertNotIn("biblio/x1", mine(admin))
+        entry = next(x for x in self.get(admin, "/api/templates")["items"])
+        self.assertNotIn("issu", json.dumps(entry))
+        self.post("shared", {"action": "delete", "kind": "biblio", "id": "x1", "v": entry["v"]}, admin)
+        self.post("shared", {"action": "restore", "kind": "biblio", "id": "x1"}, admin)
+        self.assertEqual(shared(admin)["shared"]["biblio/x1"][0], 3)
+        self.post("shared", {"action": "take", "kind": "biblio", "id": "x1", "v": entry["v"]}, admin)
+        self.assertEqual(mine(admin)["biblio/x1"], [3, month, today])
+        self.assertNotIn("biblio/x1", shared(admin)["shared"])
+
+        # Exercises chosen for a shared template: counted, and the template keeps no link
+        template = {"id": "sm", "titre": "M", "ex": [{"id": "z", "nom": "Z", "issu": "c/biblio/type-9"}]}
+        self.post("shared", {"action": "add", "kind": "modeles", "id": "sm", "item": template}, admin)
+        entry = next(x for x in self.get(admin, "/api/templates")["items"])
+        self.assertNotIn("issu", json.dumps(entry))
+        self.assertNotIn("biblio/type-9", shared(admin)["shared"])
+        change = {"action": "change", "kind": "modeles", "id": "sm", "v": entry["v"], "item": template, "uses": [{"id": "z", "issu": "c/biblio/type-9"}]}
+        self.assertEqual(self.post("shared", change, admin)[0], 200)
+        self.assertEqual(shared(admin)["shared"]["biblio/type-9"][0], 1)
+
+    def test_use_count_when_accounts_are_turned_on(self):
+        self.restart(APNEA_DECK_ACCOUNTS="0")
+        self.request("PUT", "/api/biblio/e1", {"id": "e1", "nom": "A"})
+        session = {"id": "one", "ex": [{"id": "s1", "issu": "m/biblio/e1"}, {"id": "s2", "issu": "c/biblio/type-3"}]}
+        self.request("PUT", "/api/seances/one", session)
+        uses = self.stored()["uses"]
+        self.assertEqual((uses["mine"]["biblio/e1"][0], uses["shared"]["biblio/type-3"][0]), (1, 1))
+        self.restart(**self.settings)
+        admin = self.admin()
+        self.put(admin, {**session, "titre": "Changed"})
+        self.assertEqual(self.get(admin)["uses"]["mine"]["biblio/e1"][0], 1, "Already counted before the accounts")
 
     def test_move_of_what_administrators_shared(self):
         david = self.admin()

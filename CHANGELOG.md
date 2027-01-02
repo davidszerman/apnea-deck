@@ -4,13 +4,17 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
-**Before updating: back up the `data` folder.** The database gets one more column at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Reload the page on each phone.
+**Before updating: back up the `data` folder.** The database gets one more column and two more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Reload the page on each phone.
 
 ### Added
 
 - Content managers: an administrator can let someone take care of the shared exercises and session templates, the goals by level, the texts of the safety page and the public sessions, without any access to the accounts. (#100)
 - The exercises and templates added to the shared ones can be changed, hidden, deleted and restored by every administrator and content manager, with their earlier versions. If two people change the same one, the second one is told and nothing is overwritten. (#100)
 - Safety instructions that change in the default safety page, or in an exercise or template added to the shared ones, are compared and confirmed before saving, like those of the provided exercises. (#100)
+- Use count: each exercise and session template says how many times it was picked, and the list can be sorted by it. The count starts when this version is installed, and a deleted session still counts. With accounts, shared content used less than 5 times shows no exact number, except to administrators and content managers. (#111)
+- Favourite exercises, with a star at the end of each row, and the last five picked, at the top of the library and when choosing an exercise. They follow the account, and are part of the export. (#107)
+- “Install the app” in the settings, with the steps to follow on an iPhone and a warning that the installed app starts empty there. The home screen icon is now right on iPhone and Android. (#112)
+- “Text size” in the settings: normal, large or very large, on each phone. The live session and the printed sheet do not change. (#109)
 
 ### Changed
 
