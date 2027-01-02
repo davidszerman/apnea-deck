@@ -4,6 +4,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.7.3
+
+Nothing changes in the database: going back to 1.7.2 needs no restore. Reload the page on each phone.
+
 ### Added
 
 - The README is also in French, in `README.fr.md`, with a link between the two languages at the top of each file. A test checks that both keep the same sections, settings, commands and images. (#119)
