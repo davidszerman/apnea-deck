@@ -863,7 +863,7 @@ const carteCompte=()=>{const efface=!DB.cours&&B(_("Effacer ce compte du télép
 if(DB.compte&&acces==="non")return h("div",{cls:"alerte"},h("p",{},_("Les comptes sont désactivés sur ce serveur. Les séances du compte {0} restent sur ce téléphone.",DB.compte.name)),efface);
 if(DB.compte&&acces==="hors")return h("div",{cls:"alerte"},h("p",{},_("Ce téléphone garde les séances du compte {0}. Reconnectez-vous avec ce compte pour envoyer vos changements.",DB.compte.name)),h("div",{cls:"pile"},B(_("Se connecter"),()=>connexion(),"fort"),efface));
 if(DB.compte)return B(_("Compte : {0}",DB.compte.name),()=>compte());
-return acces==="hors"&&h("div",{},h("p",{},_("Sans compte, tout reste sur ce téléphone. Avec un compte, tout est aussi sauvegardé en ligne.")),h("div",{cls:inscription==="closed"?"pile":"deux"},B(_("Se connecter"),()=>connexion(),"fort"),inscription!=="closed"&&B(_("Créer un compte"),inscrit)))};
+return acces==="hors"&&h("div",{style:"margin-bottom:26px"},h("p",{},_("Sans compte, tout reste sur ce téléphone. Avec un compte, tout est aussi sauvegardé en ligne.")),h("div",{cls:inscription==="closed"?"pile":"deux"},B(_("Se connecter"),()=>connexion(),"fort"),inscription!=="closed"&&B(_("Créer un compte"),inscrit)))};
 const vieprivee=()=>DB.compte?_("Vos séances privées et vos bilans ne sont visibles que dans votre compte et par la personne qui gère le serveur. Une séance partagée est aussi visible par les comptes que vous avez choisis, sans vos bilans. Vos séances publiques sont visibles par tous. N'y écrivez ni nom d'élève ni information de santé.")+(DB.compte.claude?" "+_("Claude peut aussi lire ce que vous avez autorisé dans « Mon compte »."):""):DEMO||acces==="hors"?_("Sans compte, vos séances et vos bilans restent sur ce téléphone. N'y écrivez ni nom d'élève ni information de santé."):_("Les séances et les bilans sont visibles et modifiables par toute personne qui a l'adresse. N'y écrivez ni nom d'élève ni information de santé.");
 /* ---------- demo ----------
  Each visitor has their own, in their browser. Nobody runs a task at 1 am: the demo is erased the first time it is used after that.
@@ -917,17 +917,16 @@ h("p",{cls:"avis"},_("Durées réelles quand il y a un bilan, prévues sinon."))
 const blocCycles=()=>h("div",{cls:"pile"},DB.cycles.map(carteCycle),B(_("Nouveau cycle"),nouveauCycle));
 const choisitMenu=m=>{menu=m;try{localStorage.setItem(cleMenu,m)}catch{}};
 const pageAccueil=()=>{const noms=encadrants();if(filtre&&!noms.includes(filtre))filtre="";const vues=toutes().filter(s=>!filtre||s.enc===filtre),bils=DB.bilans.filter(b=>!filtre||b.enc===filtre),
-// Nothing yet: what to do first. Otherwise the account only shows here when it needs attention.
+// Nothing yet: what to do first. The account shows at the top, only when signed out or when it needs attention.
 debut=!DB.seances.length&&!DB.recues.length&&!DB.invitations.length&&!DB.bilans.length&&!DB.cycles.length&&!DB.propositions.length&&!DB.cours,simple=menu==="debutant",alerteCompte=DB.compte&&acces!=="oui"&&acces!=="";
 return h("div",{cls:"page",id:"accueil"},bandeau(_("Bord de bassin"),"seances",accueil),DEMO&&bandeauDemo(),
 DB.cours&&h("div",{cls:"alerte"},h("b",{},DB.cours.vue==="bilan"?_("Un bilan est commencé."):_("Une séance est en cours.")),h("div",{cls:"deux"},B(_("Reprendre"),()=>DB.cours.vue==="bilan"?bilan(DB.cours,false):live(),"fort"),B(_("Abandonner"),sur(perte(DB.cours),()=>{DB.cours=null;garde();accueil()})))),
 !memoire&&h("p",{cls:"alerte"},_("Ce téléphone n'enregistre rien ici. Copiez vos textes ailleurs avant de fermer.")),
-API&&h("p",{id:"sync","aria-live":"polite"},etat||(acces?"":_("Connexion au serveur…"))),!debut&&alerteCompte&&carteCompte(),vueGardees(),vueInvitations(),aRelire(),
-debut?[h("h2",{style:"margin-top:8px"},_("Séances")),h("p",{},_("Partez d'un modèle, adaptez-le à votre groupe, puis suivez la séance au bord du bassin.")),h("div",{cls:"pile"},B(_("Créer ma première séance"),()=>nouvelle(),"fort"),B(_("Mode d'emploi"),()=>aide(accueil,"seances"))),!DB.compte||alerteCompte?carteCompte():""]:
+API&&h("p",{id:"sync","aria-live":"polite"},etat||(acces?"":_("Connexion au serveur…"))),(!DB.compte||alerteCompte)&&carteCompte(),vueGardees(),vueInvitations(),aRelire(),
+debut?[h("h2",{style:"margin-top:8px"},_("Séances")),h("p",{},_("Partez d'un modèle, adaptez-le à votre groupe, puis suivez la séance au bord du bassin.")),h("div",{cls:"pile"},B(_("Créer ma première séance"),()=>nouvelle(),"fort"),B(_("Mode d'emploi"),()=>aide(accueil,"seances")))]:
 [h("h2",{style:"margin-top:8px"},_("Séances")),noms.length>1&&h("label",{},_("Afficher"),h("select",{id:"filtre",onchange:e=>{filtre=e.target.value;accueil(true)}},h("option",{value:"",selected:!filtre},_("Tous les encadrants")),noms.map(n=>h("option",{value:n,selected:n===filtre},n)))),parDate(vues),h("div",{cls:"pile"},B(_("Nouvelle séance"),()=>nouvelle(),"fort"))],
 menu==="onglets"&&[h("h2",{},_("Cycles")),blocCycles()],(!debut||bils.length>0)&&[faites(vues),bilans(bils),(DB.bilans.length>0||DB.seances.some(faite))&&rang(_("Bilan de saison"),"",()=>saison())],
 simple&&h("div",{cls:"carte",style:"margin-top:26px"},h("p",{},_("Mode débutant : les cycles et la bibliothèque sont cachés, rien n'est supprimé.")),h("div",{cls:"pile"},B(_("Réglages"),()=>pageReglages()),B(_("Tout afficher"),()=>{choisitMenu("onglets");accueil(true)}))),
-!debut&&!DB.compte&&acces==="hors"&&h("div",{style:"margin-top:26px"},carteCompte()),
 h("p",{style:"margin-top:28px"},h("b",{},_("À savoir. ")),_("Cet outil chronomètre, il ne surveille personne. Il ne remplace ni la sécurité à l'eau ni votre jugement.")),(API||DEMO)&&h("p",{},vieprivee()))};
 const accueil=deja=>{if(DEMO&&demoPerimee())videDemo();origine=null;depuis="";choisie="";const a=auj(),cle=s=>prevue(s)+s.debut;
 // Wide window: the next session beside the list, unless one is in progress

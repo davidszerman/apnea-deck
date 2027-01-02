@@ -12,6 +12,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Changed
 
 - “Safety page” is always visible on the page of a session, between the goals and the schedule. It is no longer behind “⋯”. (#121)
+- On the home page, when nobody is signed in, the account block is at the top, above the sessions. It was between the sessions and the cycles, or at the very bottom. (#125)
 
 ## 1.7.2
 
