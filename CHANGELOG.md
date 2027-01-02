@@ -7,6 +7,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 ### Added
 
 - The README is also in French, in `README.fr.md`, with a link between the two languages at the top of each file. A test checks that both keep the same sections, settings, commands and images. (#119)
+- On the page of a session, tap an exercise to unfold its instructions, its safety instructions and its timer, without opening “Edit”. Several can be open at once. (#122)
 
 ### Changed
 

@@ -6336,6 +6336,21 @@ def navigation():
                     assert bottom("#horaire > div:last-child") <= box("#pied")["y"], (layout, height)
                     assert not wide()
                 page.set_viewport_size({"width": 320, "height": 700})
+            # Each exercise unfolds to show what was recorded, several at once, and stays open when a time changes
+            lines = page.locator("#horaire details")
+            exercises = next(s for s in db()["seances"] if s["titre"] == page.inner_text(".page > h2"))["ex"]
+            assert lines.count() == len(exercises) > 1 and not page.locator("#horaire [open]").count()
+            page.evaluate("scrollTo(0, 0)")
+            for i, exercise in enumerate(exercises):
+                assert not lines.nth(i).locator(".detail").is_visible()
+                lines.nth(i).locator("summary").click()
+                shown = lines.nth(i).locator(".detail").inner_text()
+                assert all(x.lstrip("! ") in shown for x in exercise["lignes"]) and exercise["cat"] in shown, shown
+                assert lines.nth(i).locator("p[style*='--erreur']").count() == sum(x[0] == "!" for x in exercise["lignes"])
+            assert not wide()
+            lines.first.locator("summary").press("Enter")
+            page.fill("#pd", "10:00")
+            assert page.locator("#horaire [open]").count() == len(exercises) - 1 and not lines.first.locator(".detail").is_visible()
             # The warning and the line under the title follow the times
             page.evaluate("scrollTo(0, 0)")
             page.fill("#pd", page.evaluate("new Date(Date.now() + 5 * 36e5).toTimeString().slice(0, 5)"))

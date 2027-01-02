@@ -30,7 +30,7 @@ The programme page of the printed sheet, which is followed by the safety page:
 
 ## Features
 
-- **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
+- **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name. On the session page, tap an exercise to read its instructions and its timer.
 - **Schedule and history**: give a session an optional date, see what is coming up and what has been done. A finished session is marked as done.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
 - **Student display**: the exercise, its safety instructions and the timer in very large type, on the same device or on a tablet that scans a QR code. It controls nothing, and removes the timer when the link with the phone is lost or an incident is reported.
