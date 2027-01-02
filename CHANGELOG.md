@@ -15,6 +15,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Favourite exercises, with a star at the end of each row, and the last five picked, at the top of the library and when choosing an exercise. They follow the account, and are part of the export. (#107)
 - “Install the app” in the settings, with the steps to follow on an iPhone and a warning that the installed app starts empty there. The home screen icon is now right on iPhone and Android. (#112)
 - “Text size” in the settings: normal, large or very large, on each phone. The live session and the printed sheet do not change. (#109)
+- Student display: during a session, the exercise, its safety instructions and the timer in very large type, on the same device or on a tablet that scans a QR code, without an account. It controls nothing and makes no sound. The timer disappears after 6 seconds without news from the phone, or when “Incident” is open, and two new safety messages send the students back to the instructor. (#104)
 
 ### Changed
 
