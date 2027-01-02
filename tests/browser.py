@@ -824,13 +824,28 @@ def accounts():
             assert any("Shared before" in t for t in home(david)), "The administrator keeps what was shared"
             assert "#code" not in david.url
 
+            # Signed out: the account block is above the sessions, on an empty phone as on a used one
+            def account_first(page):
+                text = page.inner_text("#accueil")
+                assert text.count("Sans compte, tout reste") == 1, text
+                assert text.index("Sans compte, tout reste") < text.index("Créer un compte") < text.index("Séances\n") < text.index("Cycles"), text
+
+            empty_context, empty = phone()
+            home(empty)
+            assert empty.locator("text=Créer ma première séance").count()
+            account_first(empty)
+            empty_context.close()
+
             home(bob)
+            assert bob.locator(".ligne").count()
+            account_first(bob)
             bob.click("text=Créer un compte")
             bob.fill("#nom", "Bob")
             bob.fill("#mdp-password", "bob's password")
             bob.click("button[type=submit]")
             signed_in(bob, "bob")
             bob.wait_for_timeout(1500)
+            assert "Sans compte" not in go_home(bob).inner_text("#accueil")
             assert not any("Shared before" in t for t in home(bob)), "It now belongs to the administrator"
             create(bob, "Bob's session")
             assert not any("Bob's session" in t for t in home(david))
