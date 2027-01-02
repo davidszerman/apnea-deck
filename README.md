@@ -143,7 +143,7 @@ Settings under `environment:` in `compose.yaml` still work, and win over the sam
 
 ## Accounts
 
-Accounts are off by default. When they are on, each account has its own sessions, cycles, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. People can also add their first and last name, which only they and the administrators can see. Whoever manages the server can still read the database.
+Accounts are off by default. When they are on, each account has its own sessions, cycles, debriefs, templates and saved exercises. An account is a username and a password. An e-mail address is only offered when [account e-mails](#account-e-mails) are set up, and it is optional. Whoever registers enters the password and the address twice, to avoid typing mistakes. People can also add their first and last name, which only they and the administrators can see. Whoever manages the server can still read the database.
 
 1. Back up the `data` folder.
 2. Set these two in [`.env`](#settings), or add this to the service in `compose.yaml`, then run `docker compose up -d`:

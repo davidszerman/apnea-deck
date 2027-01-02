@@ -143,7 +143,7 @@ Les réglages placés sous `environment:` dans `compose.yaml` fonctionnent toujo
 
 ## Comptes
 
-Les comptes sont désactivés par défaut. Quand ils sont activés, chaque compte a ses propres séances, cycles, bilans, modèles et exercices enregistrés. Un compte, c'est un identifiant et un mot de passe. L'adresse e-mail n'est proposée que si les [e-mails des comptes](#e-mails-des-comptes) sont configurés, et elle est facultative. Chacun peut aussi ajouter son prénom et son nom, que seuls lui et les administrateurs voient. La personne qui gère le serveur peut toujours lire la base de données.
+Les comptes sont désactivés par défaut. Quand ils sont activés, chaque compte a ses propres séances, cycles, bilans, modèles et exercices enregistrés. Un compte, c'est un identifiant et un mot de passe. L'adresse e-mail n'est proposée que si les [e-mails des comptes](#e-mails-des-comptes) sont configurés, et elle est facultative. À l'inscription, le mot de passe et l'adresse se saisissent deux fois, pour éviter les fautes de frappe. Chacun peut aussi ajouter son prénom et son nom, que seuls lui et les administrateurs voient. La personne qui gère le serveur peut toujours lire la base de données.
 
 1. Sauvegardez le dossier `data`.
 2. Réglez ces deux variables dans [`.env`](#configuration), ou ajoutez ceci au service dans `compose.yaml`, puis lancez `docker compose up -d` :

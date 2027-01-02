@@ -13,6 +13,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - “Safety page” is always visible on the page of a session, between the goals and the schedule. It is no longer behind “⋯”. (#121)
 - On the home page, when nobody is signed in, the account block is at the top, above the sessions. It was between the sessions and the cycles, or at the very bottom. (#125)
+- “Create an account” asks for the password and the e-mail address twice, and says which one differs before sending anything. The address stays optional. The nickname rules only appear when the username is not valid, and the text under the address is shorter. (#127)
 
 ## 1.7.2
 
