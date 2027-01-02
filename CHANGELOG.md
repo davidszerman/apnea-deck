@@ -16,6 +16,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Optional connector for Claude, off by default (`APNEA_DECK_CLAUDE`): each person can let Claude read their own sessions, cycles and exercises, and the debriefs if they tick the box, never the incidents. What Claude prepares arrives under “To review” and cannot be started, printed or shared before “I have reviewed this session”. The app always adds the introduction and its safety instructions. “My account” turns off the access. (#103)
 - “Install the app” in the settings, with the steps to follow on an iPhone and a warning that the installed app starts empty there. The home screen icon is now right on iPhone and Android. (#112)
 - “Text size” in the settings: normal, large or very large, on each phone. The live session and the printed sheet do not change. (#109)
+- Cycle templates in the library, with two provided cycles of six sessions, “Relaxation and static” and “Technique and dynamic”. “Create this cycle” makes ordinary sessions, private and without dates. A cycle can be saved as a template, without dates, group, instructor or debriefs, and administrators and content managers can share it. (#106)
+- “Suggest a session”: a first version put together from the saved exercises, for a time slot and a theme, offline and without AI. It never goes over the time slot and never uses an exam test. Saved exercises get an optional theme. (#105)
 
 ### Changed
 

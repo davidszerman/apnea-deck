@@ -132,7 +132,7 @@ def open_templates(page):
 
 
 def open_public(page):
-    open_library(page).click("#choixbib button >> nth=2")
+    open_library(page).click("#choixbib button:text-matches('^(Séances publiques|Public sessions)$')")
 
 
 def open_settings(page):
@@ -189,7 +189,7 @@ def sent(page):
     """Wait until everything on the phone has reached the server, however slow the machine is."""
     until(page, """() => {
         const db = JSON.parse(localStorage.getItem("bassin-2")), here = new Map();
-        for (const kind of ["seances", "biblio", "bilans", "modeles", "cycles", "reperes"])
+        for (const kind of ["seances", "biblio", "bilans", "modeles", "cycles", "reperes", "cyclesmodeles"])
             for (const item of db[kind] ?? []) here.set(kind + "/" + item.id, JSON.stringify(item));
         return Object.keys(db.sync).length === here.size && [...here].every(([key, value]) => db.sync[key] === value);
     }""")
@@ -3087,6 +3087,334 @@ def cycles():
             server.wait()
 
 
+def cycle_templates():
+    """Provided, own and shared cycle templates."""
+    url = "http://localhost:8811"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8811", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", "david"], env=env, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+
+            def phone(language="fr-FR"):
+                page = browser.new_context(viewport={"width": 320, "height": 700}, locale=language, service_workers="block").new_page()
+                page.set_default_timeout(8000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                return page
+
+            def shot(page, name):
+                assert page.evaluate("document.documentElement.scrollWidth") <= 320, f"No sideways scrolling: {name}"
+                assert page.evaluate(CUT) == [], name
+                if os.environ.get("SHOTS"):
+                    page.screenshot(path=Path(os.environ["SHOTS"], f"cycle-{name}.png"), full_page=True)
+
+            db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+            button = lambda page, name: page.locator(f'button:text-is("{name}")')
+            offered = lambda page: page.evaluate("async () => (await (await fetch('/api/templates')).json()).items.filter(i => i.kind === 'cyclesmodeles')")
+            bare = lambda session: [{k: v for k, v in e.items() if k != "id"} for e in session["ex"]]
+
+            def library(page, name="Cycles modèles"):
+                ready(page, url, ("/api/templates",))
+                open_library(page)
+                button(page, name).click()
+
+            def confirm(page, name, text="Sûr ?"):
+                button(page, name).click()
+                button(page, text).click()
+
+            # Both provided cycles, in both languages: order, durations, timers that fit, safety instructions
+            a, en = phone(), phone("en-GB")
+            expected = {"Relaxation et statique": [78, 80, 83, 75, 83, 74], "Technique et dynamique": [76, 81, 81, 76, 81, 76]}
+            for page, names, create in ((a, list(expected), "Créer ce cycle"), (en, ["Relaxation and static", "Technique and dynamic"], "Create this cycle")):
+                for name, totals in zip(names, expected.values()):
+                    library(page, "Cycles modèles" if page is a else "Cycle templates")
+                    page.click(f".pile button:has-text('{name}')")
+                    shown = page.locator("details.fed summary small").all_inner_texts()
+                    assert [int(re.search(r"(\d+) min", x)[1]) for x in shown] == totals, shown
+                    shot(page, f"provided-{name[:4]}-{page.evaluate('document.documentElement.lang')}")
+                    button(page, create).click()
+                    assert page.input_value("#ct") == name
+                    cycle, sessions = db(page)["cycles"][-1], db(page)["seances"][-6:]
+                    assert [x["s"] for x in cycle["seances"]] == [s["id"] for s in sessions]
+                    for s in sessions:
+                        assert not {"date", "faite", "public", "issu"} & set(s) and s["net"] == 1
+                        assert [l for l in s["ex"][0]["lignes"] if l[0] == "!"], "The introduction has its safety instructions"
+                        for e in s["ex"]:
+                            if e["nom"].startswith(("Statique", "Static", "4 x", "2 x", "6 x", "8 x")):
+                                assert e["ch"] and any(l[0] == "!" for l in e["lignes"]), e
+            static = [s for s in db(a)["seances"] if s["disc"] == "statique"]
+            pair = ["! Pas de lestage, l'un surveille, l'autre fait l'apnée", "! Signaux convenus avant de commencer"]
+            assert all([l for l in e["lignes"] if l[0] == "!"] == pair for s in static for e in s["ex"] if "binômes" in e["nom"])
+
+            # Changing a session of the cycle leaves the template as it is
+            a.locator(".carte >> text=Modifier").first.click()
+            a.fill("#ti", "Changée")
+            library(a)
+            a.click(".pile button:has-text('Technique et dynamique')")
+            assert "Changée" not in a.inner_text(".page") and "1. Position et glisse" in a.inner_text(".page")
+
+            # An account, then a cycle with dated, done, public and deleted sessions: nothing private in its template
+            a.goto("about:blank")
+            a.goto(f"{url}/#code={code}")
+            a.fill("#mdp-password", "david's password")
+            a.click("button[type=submit]")
+            signed_in(a, "david")
+            sent(a)
+            a.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2')), c = d.cycles[0];
+                Object.assign(d.seances.find(s => s.id === c.seances[0].s), {date: '2026-01-05', faite: '2026-01-05', enc: 'Nobody', nageurs: 7, couloirs: 2, prep: 2, repris: ['x/y'], public: true});
+                d.seances = d.seances.filter(s => s.id !== c.seances[5].s); localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            ready(a, url)
+            a.click(".pile > button:has-text('Relaxation et statique')")
+            shot(a, "cycle")
+            button(a, "Enregistrer comme cycle modèle").click()
+            mine = db(a)["cyclesmodeles"][0]
+            assert [s["titre"] for s in mine["seances"]][::4] == ["Relaxation et premières apnées", "Hypercapnie"]
+            assert not re.search(r'"(date|faite|enc|nageurs|couloirs|repris|public|issu)"', json.dumps(mine)), mine
+            sent(a)
+
+            # One's own: nothing is kept before saving, and the sessions already made do not change
+            before = db(a)["seances"]
+            button(a, "Modifier").click()
+            a.fill("#ct", "Mon cycle")
+            a.locator(".carte >> text=Modifier").first.click()
+            a.fill("#ti", "Première")
+            a.click(".ouvre >> nth=1")
+            a.fill("#mi", "9")
+            button(a, "Enregistrer").click()
+            shot(a, "session-form")
+            button(a, "Revenir au modèle").click()
+            shot(a, "form")
+            assert db(a)["cyclesmodeles"][0] == mine
+            a.click("text=/^‹ /")
+            button(a, "Revenir au modèle").click()
+            a.locator("[aria-label^='Descendre']").first.click()
+            button(a, "Enregistrer").click()
+            assert a.locator("h2", has_text="Mon cycle").count()
+            changed = db(a)["cyclesmodeles"][0]
+            assert changed["id"] == mine["id"] and changed["seances"][1]["titre"] == "Première" and changed["seances"][1]["ex"][1]["min"] == 9
+            assert bare(changed["seances"][0]) == bare(mine["seances"][1]) and "brouillon" not in json.dumps(db(a))
+            assert db(a)["seances"] == before
+            sent(a)
+
+            # Export, then import on a phone without an account
+            open_setting(a, "Mes données")
+            content = Path(download(a, "Exporter mes données").path()).read_text()
+            assert json.loads(content)["cyclesmodeles"] == [changed]
+            c = phone()
+            ready(c, url)
+            for expected_text in ("0 identiques", "0 nouveaux"):
+                open_setting(c, "Mes données")
+                c.set_input_files("#fic", {"name": "x.json", "mimeType": "application/json", "buffer": content.encode()})
+                until(c, "() => document.querySelector('[role=status] p')")
+                assert expected_text in c.locator("[role=status] p").first.inner_text()
+                if button(c, "Importer").count():
+                    button(c, "Importer").click()
+            plain = lambda template: [[(e["nom"], e["cat"], e["min"], e["lignes"], bool(e["ch"])) for e in s["ex"]] for s in template["seances"]]
+            assert plain(db(c)["cyclesmodeles"][0]) == plain(changed)
+
+            # Shared with everyone: it moves, and a visitor can use it
+            library(a)
+            a.click("button:has-text('Mon cycle')")
+            confirm(a, "Mettre dans les communs", "Visible par tous, sûr ?")
+            a.wait_for_selector("button:has-text('Mon cycle') >> text=ajouté aux communs")
+            assert db(a)["cyclesmodeles"] == [] and len(offered(a)) == 1
+            library(en, "Cycle templates")
+            en.click("button:has-text('Mon cycle')")
+            assert button(en, "Change for everyone").count() == 0
+            button(en, "Create this cycle").click()
+            assert len(db(en)["cycles"][-1]["seances"]) == 5
+
+            # A change for everyone: the safety instructions are compared, and a second person is told
+            other = phone()
+            other.goto(url)
+            other.evaluate("""() => fetch('/api/account/login', {method: 'POST', body: JSON.stringify({name: 'david', password: "david's password"}), headers: {'X-Apnea-Deck': '1', 'Content-Type': 'application/json'}})""")
+            for page in (a, other):
+                library(page)
+                page.click("button:has-text('Mon cycle')")
+                button(page, "Modifier pour tous").click()
+            other.fill("#ct", "Trop tard")
+            a.locator(".carte >> text=Modifier").first.click()
+            a.click(".ouvre >> nth=0")
+            a.fill("#ls", "Aucune hyperventilation")
+            button(a, "Enregistrer").click()
+            button(a, "Revenir au modèle").click()
+            button(a, "Enregistrer").click()
+            a.wait_for_selector("text=Vous changez des consignes de sécurité.")
+            assert "Sortir avant est toujours permis" in a.inner_text("#verif") and "Sortir avant" in json.dumps(offered(a)[0]["item"]["seances"][0], ensure_ascii=False)
+            shot(a, "compare")
+            button(a, "Confirmer ces consignes de sécurité").click()
+            a.wait_for_selector("#choixbib")
+            assert "Sortir avant" not in json.dumps(offered(a)[0]["item"]["seances"][0], ensure_ascii=False)
+            button(other, "Enregistrer").click()
+            other.wait_for_selector("text=Quelqu'un d'autre vient de modifier ce contenu.")
+            assert "Trop tard" not in json.dumps(offered(a))
+
+            # An earlier version, hidden, deleted, restored, taken back. A provided one can be hidden
+            a.click("button:has-text('Mon cycle')")
+            button(a, "Versions précédentes").click()
+            a.locator(".pile button:has-text('Mon cycle')").last.click()
+            button(a, "Reprendre cette version").click()
+            button(a, "Enregistrer").click()
+            button(a, "Confirmer ces consignes de sécurité").click()
+            a.wait_for_selector("#choixbib")
+            assert "Sortir avant" in json.dumps(offered(a)[0]["item"]["seances"][0], ensure_ascii=False)
+            for name in ("Mon cycle", "Technique et dynamique"):
+                a.click(f"button:has-text('{name}')")
+                confirm(a, "Masquer pour tous")
+                a.wait_for_selector(f"button:has-text('{name}') >> text=masqué")
+            library(en, "Cycle templates")
+            assert en.locator("button:has-text('Mon cycle')").count() == 0 and en.locator("button:has-text('Technique and dynamic')").count() == 0
+            a.click("button:has-text('Mon cycle')")
+            confirm(a, "Supprimer pour tous", "Disparaît pour tous, sûr ?")
+            a.click("text=Modèles supprimés (1)")
+            button(a, "Rétablir pour tous").click()
+            a.click("button:has-text('Mon cycle')")
+            confirm(a, "Retirer des communs")
+            a.wait_for_selector("text=Remis dans « Les miens ».")
+            assert len(db(a)["cyclesmodeles"]) == 1 and offered(a) == []
+
+            # Deleted, then found again
+            sent(a)
+            a.click("button:has-text('Mon cycle')")
+            confirm(a, "Supprimer ce modèle", "Confirmer la suppression")
+            assert db(a)["cyclesmodeles"] == []
+            sent(a)
+            open_setting(a, "Supprimés récemment")
+            shared_row = a.locator(".carte", has_text="Cycle modèle")
+            shared_row.locator("text=Restaurer").click()
+            shared_row.locator("text=Sûr ?").click()
+            a.wait_for_selector("h2:has-text('Mon cycle')")
+
+            # Too large for one request: nothing is saved
+            a.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2')), c = d.cycles[0];
+                for (const l of c.seances) { const s = d.seances.find(s => s.id === l.s); if (s) s.ex[0].lignes = Array(99).fill('x'.repeat(990)) } localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+            a.goto(url)
+            a.click(".pile > button:has-text('Relaxation et statique')")
+            button(a, "Enregistrer comme cycle modèle").click()
+            assert a.locator("text=Il n'y a plus de place pour cet ajout.").count() and len(db(a)["cyclesmodeles"]) == 1
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def suggested_session():
+    """A session put together from the saved exercises, without a network."""
+    with sync_playwright() as p:
+        browser = p.chromium.launch(args=["--no-proxy-server"])
+        errors = []
+        page = local_page(browser, errors, viewport={"width": 320, "height": 700})
+        page.route("http://local.test/", lambda route: route.fulfill(content_type="text/html", body=(SERVER.parent / "static" / "index.html").read_text()))
+        page.goto("http://local.test/")
+        db = lambda: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
+        names = lambda: page.locator("#suggestion h3").all_inner_texts()
+        button = lambda name: page.locator(f'button:text-is("{name}")')
+
+        def shot(name):
+            assert page.evaluate("document.documentElement.scrollWidth") <= 320, name
+            assert page.evaluate(CUT) == [], name
+            if os.environ.get("SHOTS"):
+                page.screenshot(path=Path(os.environ["SHOTS"], f"suggest-{name}.png"), full_page=True)
+
+        def suggest(kind):
+            go_home(page)
+            page.click("text=/^(Créer ma première séance|Nouvelle séance|New session)$/")
+            page.click(f"text={kind}")
+            page.click("text=/^(Proposer une séance|Suggest a session)$/")
+
+        for kind, themes in (("Apnée statique", ["hypercapnie", "relaxation", "mixte"]), ("Apnée dynamique", ["technique", "hypercapnie", "mixte"])):
+            suggest(kind)
+            assert page.locator("#th option").evaluate_all("l => l.map(o => o.value)") == themes, "Only the themes that have an exercise"
+            assert "relisez tout et adaptez la séance avant de l'utiliser" in page.inner_text(".page")
+            for theme in themes:
+                page.select_option("#th", theme)
+                for end, slot in (("21:30", 30), ("22:00", 60), ("22:30", 90), ("23:00", 120)):
+                    page.fill("#fi", end)
+                    page.dispatch_event("#fi", "change")
+                    for _ in range(4):
+                        if not names():
+                            assert slot == 30 and "trop court" in page.inner_text("#suggestion") and not button("Proposer une autre").is_visible()
+                            break
+                        used, kinds = names(), [x.split(", ")[-1] for x in page.locator("#suggestion .carte small").all_inner_texts()]
+                        total = int(re.search(r"exercices : (\d+) min", page.inner_text("#marge"))[1])
+                        assert total <= slot and used[0] == "Introduction" and used[-1] == "Conclusion" and kinds[1] == "Échauffement", used
+                        assert "Aucune hyperventilation" in page.inner_text("#suggestion .carte")
+                        main = [n for n, k in zip(used, kinds) if k in ("Technique", "Dynamique", "Statique")]
+                        assert main and len(set(main)) == len(main) and not any("Examen" in n for n in used)
+                        middle = kinds[kinds.index(next(k for k in kinds if k in ("Technique", "Dynamique", "Statique"))):-1]
+                        assert all((k == "Récupération") == bool(i % 2) for i, k in enumerate(middle)), kinds
+                        button("Proposer une autre").click()
+        page.select_option("#th", "hypercapnie")
+        for _ in range(3):
+            button("Proposer une autre").click()
+        shot("dynamic")
+        assert db()["seances"] == [], "Nothing is saved before it is used"
+        used = names()
+        button("Utiliser cette séance").click()
+        session = db()["seances"][0]
+        assert [e["nom"] for e in session["ex"]] == used and session["titre"] == "Séance dynamique, hypercapnie" and "issu" not in json.dumps(session)
+        assert page.input_value("#ti") == session["titre"]
+
+        # A theme is chosen in the form, and one's own exercise is used. A copy of an exam test is not
+        go_home(page)
+        open_library(page)
+        page.click("text=+ Nouvel exercice type")
+        page.fill("#nm", "Équilibre")
+        page.select_option("#ca", "Technique")
+        page.select_option("#po", "statique")
+        page.select_option("#th", "technique")
+        shot("form")
+        page.click("button:text-is('Enregistrer')")
+        assert db()["biblio"][0]["theme"] == "technique"
+        page.click("button:has-text('Demi-tours')")
+        assert "Thème\u00a0: technique" in page.inner_text(".page")
+        page.click("text=Copier dans les miens")
+        assert page.input_value("#th") == "technique"
+        page.select_option("#th", "")
+        page.fill("#nm", "Mes virages")
+        page.click("button:text-is('Enregistrer')")
+        assert "theme" not in db()["biblio"][1]
+        page.click("summary:has-text('Épreuves FFESSM')")
+        page.locator("details[data-fed=FFESSM] .ligne > button:first-child").first.click()
+        page.click("text=Copier dans les miens")
+        exam = page.input_value("#nm")
+        assert page.locator("#th").count() == 1
+        for kind in ("statique", "dynamique"):
+            suggest("Apnée " + kind)
+            page.fill("#fi", "20:30")
+            page.dispatch_event("#fi", "change")
+            used = names()
+            assert exam not in used and ("Équilibre" in used) == (kind == "statique") and ("Mes virages" in used) == (kind == "dynamique"), used
+        suggest("Apnée statique")
+        page.select_option("#th", "technique")
+        assert names()[3:-1] == ["Équilibre"]
+
+        # Without any warm-up, in English, and in a cycle
+        page.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2')); d.lang = 'en'; localStorage.setItem('bassin-2', JSON.stringify(d));
+            localStorage.setItem('bassin-communs', JSON.stringify({hidden: ['type-2', 'type-4'], exercises: [{id: 'type-16', deleted: true}]})) }""")
+        page.goto("http://local.test/")
+        page.click("text=New cycle")
+        page.click("button:text-is('New session')")
+        page.click("text=Static apnea")
+        button("Suggest a session").click()
+        assert "needs at least one warm-up" in page.inner_text("#suggestion")
+        page.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); localStorage.removeItem('bassin-communs') }""")
+        page.goto("http://local.test/")
+        page.click(".pile > button:has-text('Nouveau cycle'), .pile > button:has-text('New cycle')")
+        page.click("button:text-is('New session')")
+        page.click("text=Static apnea")
+        button("Suggest a session").click()
+        shot("english")
+        button("Use this session").click()
+        assert db()["cycles"][0]["seances"][-1]["s"] == db()["seances"][-1]["id"]
+        assert not errors, errors
+        browser.close()
+
+
 def earlier_versions():
     url = "http://localhost:8775"
     with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
@@ -3218,7 +3546,7 @@ def export_import():
                 page.set_default_timeout(8000)
                 page.on("pageerror", lambda e: errors.append(str(e)))
                 return page
-            KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes")
+            KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes", "cyclesmodeles")
             db = lambda page: page.evaluate("JSON.parse(localStorage.getItem('bassin-2'))")
             kept = lambda page: {kind: db(page)[kind] for kind in KINDS}
             home = go_home
@@ -3237,7 +3565,7 @@ def export_import():
                 return page.locator("[role=status] p").first.inner_text()
             def erase(page):
                 page.evaluate("""() => { addEventListener('pagehide', e => e.stopImmediatePropagation(), true); const d = JSON.parse(localStorage.getItem('bassin-2'));
-                    for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles', 'reperes']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
+                    for (const k of ['seances', 'biblio', 'bilans', 'modeles', 'cycles', 'reperes', 'cyclesmodeles']) d[k] = []; localStorage.setItem('bassin-2', JSON.stringify(d)) }""")
 
             a = phone()
             a.goto(url + "/#code=" + code)
@@ -3267,6 +3595,7 @@ Calm
             a.fill("#cb", "Goal")
             a.click("text=Ajouter une séance")
             a.click(".pile button:has-text('Sent')")
+            a.click("text=Enregistrer comme cycle modèle")
             home(a)
             a.locator(".ligne > button", has_text="Sent").click()
             if a.locator("text=Caler le début").count():
@@ -3295,14 +3624,14 @@ Calm
             assert "secretname" not in content and "password" not in content and "public" not in data["seances"][0]
 
             # The same file changes nothing
-            assert choose(a, content) == "0 nouveaux, 6 identiques, 0 ajoutés en copie"
+            assert choose(a, content) == "0 nouveaux, 7 identiques, 0 ajoutés en copie"
             assert "Rien n'est écrasé." in a.inner_text("[role=status]") and not a.locator("[role=status] button").count()
 
             # Everything erased, also on the server, then brought back
             erase(a)
             ready(a, url)
             sent(a)
-            assert choose(a, content) == "6 nouveaux, 0 identiques, 0 ajoutés en copie"
+            assert choose(a, content) == "7 nouveaux, 0 identiques, 0 ajoutés en copie"
             assert kept(a)["seances"] == [], "Nothing before the confirmation"
             a.click("text=Importer >> nth=-1")
             sent(a)
@@ -3322,11 +3651,11 @@ Calm
             edit_row(a.locator(".ligne").first)
             a.fill("#ti", "Changed here")
             sent(a)
-            assert choose(a, content) == "0 nouveaux, 5 identiques, 1 ajoutés en copie"
+            assert choose(a, content) == "0 nouveaux, 6 identiques, 1 ajoutés en copie"
             a.click("text=Importer >> nth=-1")
             sent(a)
             assert [s["titre"] for s in db(a)["seances"]] == ["Changed here", "Sent (importée)"]
-            assert choose(a, content) == "0 nouveaux, 6 identiques, 0 ajoutés en copie", "Copies are recognised"
+            assert choose(a, content) == "0 nouveaux, 7 identiques, 0 ajoutés en copie", "Copies are recognised"
 
             # Files that are refused, as a whole
             broken = lambda f: (lambda d: (f(d), json.dumps(d))[1])(json.loads(content))
@@ -3355,10 +3684,10 @@ Calm
             b = phone()
             ready(b, url)
             b.context.set_offline(True)
-            assert choose(b, content).startswith("6 nouveaux")
+            assert choose(b, content).startswith("7 nouveaux")
             b.click("text=Importer >> nth=-1")
             b.wait_for_selector("#accueil")
-            assert [len(items) for items in kept(b).values()] == [1] * 6
+            assert [len(items) for items in kept(b).values()] == [1] * 7
             b.context.set_offline(False)
             ready(b, url)
             b.click("text=Créer un compte")
@@ -3367,12 +3696,12 @@ Calm
             b.click("button[type=submit]")
             b.wait_for_selector("#accueil")
             sent(b)
-            assert [len(items) for items in kept(b).values()] == [1] * 6 and db(b)["compte"]["name"] == "bob"
+            assert [len(items) for items in kept(b).values()] == [1] * 7 and db(b)["compte"]["name"] == "bob"
 
             # Imported offline while another phone had changed the same session: both are kept
             c = phone()
             ready(c, url)
-            assert choose(c, content).startswith("6 nouveaux")
+            assert choose(c, content).startswith("7 nouveaux")
             c.click("text=Importer >> nth=-1")
             edit_row(b.locator(".ligne").first)
             b.fill("#ti", "Changed by b")
@@ -6756,7 +7085,7 @@ def claude():
             server.wait()
 
 
-TESTS = [use_count, favourites, installation, text_size, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
+TESTS = [cycle_templates, suggested_session, use_count, favourites, installation, text_size, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
 
 
 def main():
