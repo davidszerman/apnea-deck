@@ -5802,10 +5802,12 @@ Calme
             tour(phone("tresgrand", viewport={"width": 740, "height": 360}), "sideways")
             assert not problems, "\n".join(map(str, problems))
 
-            # The same pixels in the three sizes: the session, its programme, the incident screen, the sheet and its files
+            # The same places, sizes, fonts, colours and texts in the three sizes: the session, its programme, the incident screen, the sheet and its files
             def same(text):
                 page = phone(text, color_scheme="light")
                 shots = {}
+                look = lambda: page.evaluate("""[...document.querySelectorAll("body, body *:not(script, #fiche, #fiche *)")].map(e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e);
+                    return [e.tagName, b.x + scrollX, b.y + scrollY, b.width, b.height, s.fontSize, s.lineHeight, s.padding, s.margin, s.color, s.backgroundColor, s.display, e.children.length ? "" : e.textContent].join("|") })""")
                 paste(page, source.format("Pareil"))
                 show_print(page)
                 shots["sheet"] = page.evaluate("[...document.querySelectorAll('#fiche *')].map(e => { const b = e.getBoundingClientRect(), s = getComputedStyle(e); return [b.width, b.height, s.fontSize, s.lineHeight] })")
@@ -5816,14 +5818,14 @@ Calme
                 page.emulate_media(media="screen")
                 step_back(page)
                 launch(page)
-                shots["session"] = page.screenshot()
+                shots["session"] = look()
                 page.click("text=Objectifs")
-                shots["goals"] = page.screenshot()
+                shots["goals"] = look()
                 page.click("text=Incident")
-                shots["incident"] = page.screenshot()
+                shots["incident"] = look()
                 page.click("text=Fermer")
                 page.click(".bas button:first-child")
-                shots["programme"] = page.screenshot(full_page=True)
+                shots["programme"] = look()
                 page.click("text=+ Ajouter un exercice après celui-ci")
                 assert size(page) == "18px"
                 page.reload()
@@ -5838,7 +5840,9 @@ Calme
             usual = same("")
             for text in ("grand", "tresgrand"):
                 other = same(text)
-                assert [k for k in usual if usual[k] != other[k]] == [], text
+                for k in usual:
+                    changed = [x for x in zip(usual[k], other[k]) if x[0] != x[1]]
+                    assert usual[k] == other[k], (text, k, len(usual[k]), len(other[k]), changed[:5])
             assert not problems, "\n".join(map(str, problems))
             assert not errors, errors
             browser.close()
