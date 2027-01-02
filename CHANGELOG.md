@@ -15,6 +15,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - Favourite exercises, with a star at the end of each row, and the last five picked, at the top of the library and when choosing an exercise. They follow the account, and are part of the export. (#107)
 - “Install the app” in the settings, with the steps to follow on an iPhone and a warning that the installed app starts empty there. The home screen icon is now right on iPhone and Android. (#112)
 - “Text size” in the settings: normal, large or very large, on each phone. The live session and the printed sheet do not change. (#109)
+- Cycle templates in the library, with two provided cycles of six sessions, “Relaxation and static” and “Technique and dynamic”. “Create this cycle” makes ordinary sessions, private and without dates. A cycle can be saved as a template, without dates, group, instructor or debriefs, and administrators and content managers can share it. (#106)
+- “Suggest a session”: a first version put together from the saved exercises, for a time slot and a theme, offline and without AI. It never goes over the time slot and never uses an exam test. Saved exercises get an optional theme. (#105)
 
 ### Changed
 
