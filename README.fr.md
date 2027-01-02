@@ -30,7 +30,7 @@ La page programme de la fiche imprimée, suivie de la page sécurité :
 
 ## Fonctions
 
-- **Préparation des séances** : séance statique ou dynamique, heures de début et de fin, horaires de chaque phase calculés automatiquement, nom de l'encadrant.
+- **Préparation des séances** : séance statique ou dynamique, heures de début et de fin, horaires de chaque phase calculés automatiquement, nom de l'encadrant. Sur la page de la séance, touchez un exercice pour lire ses consignes et son chrono.
 - **Calendrier et historique** : donnez une date à une séance, si vous le souhaitez, et voyez ce qui est à venir et ce qui a été fait. Une séance terminée est marquée comme faite.
 - **Bord de bassin** : grand affichage, phase en cours, avance ou retard sur l'horaire. Chaque étape peut être passée.
 - **Affichage pour les élèves** : l'exercice, ses consignes de sécurité et le chrono en très gros, sur le même appareil ou sur une tablette qui scanne un QR code. Il ne commande rien, et retire le chrono quand la liaison avec le téléphone est perdue ou qu'un incident est signalé.
