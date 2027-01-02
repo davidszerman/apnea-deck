@@ -686,6 +686,52 @@ class AccountsTest(ServerCase):
                 status = change(david, "add", f"big{i}", item={"id": f"big{i}", "nom": "x" * 150_000})[0]
         self.assertEqual((status, len(items()) - len(before)), (507, 3), "Nobody would receive what does not fit")
 
+    def test_cycle_templates(self):
+        david = self.admin()
+        bob = self.post("register", {"name": "bob", "password": PASSWORD})[2]
+        owner = self.get(david)["account"]["id"]
+        change = lambda cookie, action, item_id="c", **more: self.post("shared", {"action": action, "kind": "cyclesmodeles", "id": item_id, **more}, cookie)
+        items = lambda cookie="": [i["item"] for i in self.get(cookie, "/api/templates")["items"]]
+        session = {"id": "s", "titre": "One", "ex": [{"id": "e", "nom": "Step"}]}
+        item = {"id": "c", "titre": "Cycle", "but": "", "seances": [session]}
+        private = {"date": "2030-01-01", "faite": "2030-01-01", "enc": "Someone", "nageurs": 8, "repris": ["x/y"], "public": True, "issu": "m/modeles/x"}
+        sent = {**item, "seances": [{**session, **private, "ex": [{**session["ex"][0], "issu": "c/biblio/type-3"}]}]}
+        headers = {**HEADER, "Cookie": david, "X-Apnea-Deck-Account": str(owner)}
+
+        # Private to its account. The exercises chosen for it count, the template does not
+        self.assertEqual(self.request("PUT", "/api/cyclesmodeles/c", sent, headers)[0], 200)
+        self.assertEqual((self.get(david)["cyclesmodeles"], self.get(bob)["cyclesmodeles"], items()), ([sent], [], []))
+        self.assertEqual(list(self.get(david)["uses"]["mine"]), [])
+        self.assertEqual(list(self.get(david, "/api/templates")["uses"]["shared"]), ["biblio/type-3"])
+
+        # Shared: nothing private in its sessions, and only who manages the content can do it
+        self.assertEqual(change(bob, "add", item=sent)[0], 403)
+        self.assertEqual(change(david, "add", item=sent, move=True)[:2], (200, {"ok": True, "id": "c"}))
+        self.assertEqual((items(), self.get(david)["cyclesmodeles"]), ([item], []))
+        v = self.get(david, "/api/templates")["items"][0]["v"]
+        self.assertEqual(change(david, "change", v=v, item={**sent, "titre": "Two"})[0], 200)
+        self.assertEqual(items(), [{**item, "titre": "Two"}])
+        self.assertEqual(change(david, "delete", v=v)[0], 409)
+        self.assertEqual([i["item"] for i in self.get(david, "/api/shared/cyclesmodeles/c")["items"]], [item])
+        self.assertEqual(change(david, "delete", v=self.get(david, "/api/templates")["items"][0]["v"])[0], 200)
+        self.assertEqual((items(), change(david, "restore")[0], items()), ([], 200, [{**item, "titre": "Two"}]))
+
+        # Hidden for everyone, the provided ones too
+        for template in ("c", "cycle-1"):
+            self.assertEqual(self.post("template", {"id": template, "hidden": True}, david)[0], 200)
+            self.assertEqual(self.post("template", {"id": template, "hidden": True}, bob)[0], 403)
+        self.assertEqual((items(), self.get("", "/api/templates")["hidden"]), ([], ["c", "cycle-1"]))
+        self.assertNotEqual(change(david, "add", "cycle-1", item={**item, "id": "cycle-1"})[1]["id"], "cycle-1")
+
+
+    def test_theme_of_a_provided_exercise(self):
+        david = self.admin()
+        words = {"nom": "A", "lignes": []}
+        base = {"cat": "Technique", "min": 5, "pour": "deux", "ch": None, "fr": words, "en": words}
+        for theme, status in (("relaxation", 200), ("", 200), ("other", 400), (None, 400), ([], 400)):
+            self.assertEqual(self.post("exercise", {"id": "type-5", "exercise": {**base, "theme": theme}, "base": base}, david)[0], status, theme)
+        self.assertEqual(self.get("", "/api/templates")["exercises"], [{"id": "type-5", **base, "theme": ""}])
+
     def test_use_count(self):
         admin = self.admin()
         for name in ("alice", "bob"):

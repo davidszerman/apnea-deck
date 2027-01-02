@@ -33,10 +33,12 @@ FILES = {
     **{f"/{name}.png": (f"{name}.png", "image/png") for name in ("apple-touch-icon", "icon-192", "icon-512", "icon-maskable-512")},
 }
 # Kinds of items the page may store: sessions, exercise library, debriefs, session templates, training cycles,
-# and one item with the favourite and recent exercises
-KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes")
+# one item with the favourite and recent exercises, and cycle templates, which hold their sessions
+KINDS = ("seances", "biblio", "bilans", "modeles", "cycles", "reperes", "cyclesmodeles")
 # Kinds that can be shared with everyone
-TEMPLATE_KINDS = ("modeles", "biblio")
+TEMPLATE_KINDS = ("modeles", "biblio", "cyclesmodeles")
+# Kinds whose uses are counted
+COUNTED_KINDS = ("modeles", "biblio")
 # Goals of a level and their highest value: metres, seconds, or a number of breath-holds.
 # "puis" is the distance swum right after the static breath-hold, and "puisT" its time.
 GOALS = {"dist": 1000, "n": 50, "m": 1000, "inter": 3600, "stat": 3600, "puis": 1000, "puisT": 3600, "prof": 300}
@@ -44,7 +46,9 @@ MAX_LEVELS = 30
 # A provided exercise changed by the administrator
 EXERCISE_BYTES, EXERCISE_LINES, EXERCISE_LINE = 20_000, 100, 1000
 SESSION_TEMPLATE_BYTES = 200_000
-PROVIDED_ID = re.compile(r"(type|modele)-[0-9]{1,3}")
+PROVIDED_ID = re.compile(r"(type|modele|cycle)-[0-9]{1,3}")
+# Training theme of an exercise. Empty: none, even if the provided one has a theme.
+THEMES = ("", "technique", "hypercapnie", "relaxation")
 DISCIPLINES = ("statique", "dynamique", "deux")
 # Every empty session starts with this exercise and its safety instructions, so it cannot be deleted
 INTRODUCTION = "type-1"
@@ -198,7 +202,7 @@ def move_shared(db):
     What a former administrator had shared is no longer visible: it stays private in their account."""
     rows = db.execute(
         "SELECT i.n, i.owner, i.kind, i.id, i.content, i.updated, a.admin AND a.active FROM items i JOIN accounts a ON a.n=i.owner "
-        "WHERE i.kind IN (?,?) AND i.public=1 AND i.content IS NOT NULL ORDER BY i.n", TEMPLATE_KINDS
+        "WHERE i.kind IN ('modeles','biblio') AND i.public=1 AND i.content IS NOT NULL ORDER BY i.n"
     ).fetchall()
     for n, owner, kind, item_id, content, updated, offered in rows:
         if offered:
@@ -233,7 +237,11 @@ def compact(item):
 
 
 def shareable(item):
-    return without_links({k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")})
+    item = without_links({k: v for k, v in item.items() if k not in (*PRIVATE_FIELDS, "enc", "commun", "public")})
+    if isinstance(item.get("seances"), list):
+        # The sessions inside a cycle template
+        item["seances"] = [shareable(s) for s in item["seances"] if isinstance(s, dict)]
+    return item
 
 
 def common_item(db, kind, item):
@@ -271,6 +279,8 @@ def claim_shared(db):
 
 def move_uses(db, kind, old, new):
     """The count follows an exercise or a template that changes owner."""
+    if kind not in COUNTED_KINDS:
+        return
     row = db.execute("SELECT since, total, last FROM uses WHERE owner=? AND kind=? AND id=?", (old[0], kind, old[1])).fetchone()
     db.execute("DELETE FROM uses WHERE owner=? AND kind=? AND id=?", (old[0], kind, old[1]))
     since, total, last = row or (None, 0, None)
@@ -306,6 +316,9 @@ def count_uses(db, owner, links):
 
 def links_of(kind, item):
     """What an item and its exercises were made from. In a debrief, only the exercises added during the session have a link."""
+    if kind == "cyclesmodeles":
+        sessions = item.get("seances")
+        return [link for s in (sessions if isinstance(sessions, list) else []) if isinstance(s, dict) for link in links_of("modeles", {"ex": s.get("ex")})]
     steps = item.get("et" if kind == "bilans" else "ex")
     return [(x.get("id"), x.get("issu")) for x in [item, *(steps if isinstance(steps, list) else [])] if isinstance(x, dict) and "issu" in x]
 
@@ -946,6 +959,10 @@ def read_exercise(value):
         if type(value["mep"]) is not int or not 0 <= value["mep"] <= 30:
             raise ValueError
         clean["mep"] = value["mep"]
+    if "theme" in value:
+        if value["theme"] not in THEMES:
+            raise ValueError
+        clean["theme"] = value["theme"]
     for language in ("fr", "en"):
         words = value.get(language)
         if not isinstance(words, dict) or not isinstance(words.get("nom"), str) or len(words["nom"]) > 200:
@@ -1297,7 +1314,7 @@ def store(db, owner, kind, item_id, content, public=False):
             "INSERT INTO items(owner, kind, id, content, updated, public) VALUES(?,?,?,?,?,?)",
             (owner, kind, item_id, content, now, public),
         )
-        if kind in TEMPLATE_KINDS:
+        if kind in COUNTED_KINDS:
             # The day it was added, so that it is not judged too early
             db.execute(
                 "INSERT INTO uses(owner, kind, id, since) VALUES(?,?,?,?) ON CONFLICT DO UPDATE SET since=excluded.since",
