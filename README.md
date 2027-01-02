@@ -1,5 +1,7 @@
 # Apnea Deck
 
+**English** · [Français](README.fr.md)
+
 A poolside companion for freediving instructors: plan a pool session, run it from your phone at the edge of the pool, and keep a record of what was actually done.
 
 > Available in English and French. The language follows the browser and can be changed in the settings.
