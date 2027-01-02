@@ -8,6 +8,10 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 - The README is also in French, in `README.fr.md`, with a link between the two languages at the top of each file. A test checks that both keep the same sections, settings, commands and images. (#119)
 
+### Changed
+
+- “Safety page” is always visible on the page of a session, between the goals and the schedule. It is no longer behind “⋯”. (#121)
+
 ## 1.7.2
 
 **Before updating: back up the `data` folder.** The database gets one more column and nine more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Sessions shared with other accounts would be private to their creator again. Reload the page on each phone.
