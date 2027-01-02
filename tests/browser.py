@@ -7258,7 +7258,317 @@ def claude():
             server.wait()
 
 
-TESTS = [cycle_templates, suggested_session, use_count, favourites, installation, text_size, sharing, planning, student_display, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
+def account_phones(p, url, env, names):
+    """A browser, and one signed-in phone for each name. The first one is the administrator."""
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    browser, errors = p.chromium.launch(args=["--no-proxy-server"]), []
+    code = subprocess.run([sys.executable, "-B", str(SERVER), "admin", names[0]], env=env, capture_output=True, text=True, check=True).stdout.split("/#code=")[1].strip()
+    for name in names[1:]:
+        opener.open(urllib.request.Request(f"{url}/api/account/register", json.dumps({"name": name, "password": "a long password"}).encode(),
+                                                         {"X-Apnea-Deck": "1"}, method="POST")).close()
+
+    def phone(name, language="fr-FR", **options):
+        page = browser.new_context(**{"viewport": {"width": 320, "height": 700}, "locale": language, "service_workers": "block", **options}).new_page()
+        page.set_default_timeout(8000)
+        page.on("pageerror", lambda e: errors.append(str(e)))
+        if name == names[0] and code:
+            page.goto(f"{url}/#code={code}")
+            page.fill("#mdp-password", "a long password")
+            page.click("button[type=submit]")
+        elif name:
+            page.goto(url)
+            assert api(page, "login", {"name": name, "password": "a long password"})[0] == 200
+            page.reload()
+        if name:
+            signed_in(page, name)
+        return page
+
+    return browser, errors, phone
+
+
+def api(page, action, body):
+    return page.evaluate("""async ([a, b]) => { const r = await fetch("/api/account/" + a, {method: "POST", body: JSON.stringify(b),
+        headers: {"X-Apnea-Deck": "1", "Content-Type": "application/json"}}); return [r.status, await r.json()] }""", [action, body])
+
+
+def picture(page, name):
+    assert page.evaluate("document.documentElement.scrollWidth") <= page.viewport_size["width"], f"No sideways scrolling: {name}"
+    if os.environ.get("SHOTS"):
+        page.screenshot(path=Path(os.environ["SHOTS"], f"{name}.png"), full_page=True)
+
+
+def shared_sessions():
+    """A session shared with chosen accounts: rights, two people at the same time, without a network."""
+    url = "http://localhost:8820"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8820", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser, errors, phone = account_phones(p, url, env, ["david", "bob", "carol"])
+            db = lambda page: json.loads(page.evaluate("localStorage.getItem('bassin-2')"))
+            button = lambda page, name: page.locator(f"button:text-is(\"{name}\")")
+            titles = lambda page: sorted(s["titre"] for s in db(page)["seances"])
+
+            def confirm(page, name):
+                button(page, name).click()
+                button(page, "Sûr ?").click()
+
+            def settled(page):
+                ready(page, url)
+                sent(page)
+
+            def open_session(page, title):
+                page.click(f"#accueil [data-s]:has-text('{title}')")
+                page.wait_for_selector("#actions")
+
+            david = phone("david")
+            bob, carol = phone("bob"), phone("carol", "en-GB", color_scheme="dark")
+            paste(david, "# Soirée | 21:00-22:30\n## Échauffement | 15\n250 m crawl\n## Apnées | 20\n4 apnées\n! Un surveillant par apnéiste\n> 4 x 1:00 récup 1:00")
+            david.fill("#da", (date.today() + timedelta(days=3)).isoformat())
+            settled(david)
+            open_session(david, "Soirée")
+            david.click("[aria-label='Autres actions']")
+            picture(david, "share-menu")
+            button(david, "Partager avec un encadrant").click()
+            david.wait_for_selector("text=Identifiant exact")
+            assert "adresse e-mail" not in david.inner_text("#acces"), "No account e-mails on this server"
+            for who, answer in (("nobody", "Aucun compte ne correspond. Vérifiez l'identifiant."), ("david", "C'est votre compte.")):
+                david.fill("#qui", who)
+                button(david, "Inviter").click()
+                david.wait_for_selector(f"text={answer}")
+            david.fill("#qui", "bob")
+            button(david, "Inviter").click()
+            david.wait_for_selector("text=Invitation envoyée.")
+            david.fill("#qui", "Carol")
+            david.select_option("#acces select >> nth=0", "1")
+            button(david, "Inviter").click()
+            david.wait_for_selector("#acces h3:has-text('Carol')")
+            picture(david, "share-people")
+
+            # The other person decides
+            ready(bob, url)
+            assert bob.inner_text("#invitations b") == "david vous propose de partager « Soirée »" and not bob.locator("[data-s]").count()
+            picture(bob, "share-invitation")
+            button(bob, "Accepter").click()
+            bob.wait_for_selector("[data-s]:has-text('Partagée par david')")
+            picture(bob, "share-home")
+            ready(carol, url)
+            button(carol, "Accept").click()
+            carol.wait_for_selector("[data-s]:has-text('Shared by david')")
+
+            # View only, offline: run, print, duplicate. The session of the creator is not marked as done
+            bob.context.set_offline(True)
+            open_session(bob, "Soirée")
+            assert not button(bob, "Modifier").count() and button(bob, "Imprimer").count() == 1
+            picture(bob, "share-view")
+            bob.click("text=Démarrer la séance")
+            bob.wait_for_selector("#live")
+            bob.click("text=Fin")
+            bob.click("text=Sûr ?")
+            button(bob, "Enregistrer le bilan").click()
+            bob.wait_for_selector("#accueil")
+            assert len(db(bob)["bilans"]) == 1 and db(bob)["seances"] == []
+            bob.context.set_offline(False)
+            settled(bob)
+            ready(david, url)
+            assert "faite" not in db(david)["seances"][0] and db(david)["bilans"] == []
+
+            # Edit: a draft, sent when it is saved. Two changes at the same time are compared
+            open_session(carol, "Soirée")
+            button(carol, "Edit").click()
+            assert not carol.locator("#onglets").count() and not carol.locator("text=Mark as done").count()
+            carol.fill("#ti", "Soirée de Carol")
+            picture(carol, "share-edit-en")
+            assert titles(david) == ["Soirée"]
+            open_session(david, "Soirée")
+            button(david, "Modifier").click()
+            david.fill("#ti", "Soirée de David")
+            settled(david)
+            button(carol, "Save").click()
+            carol.wait_for_selector("text=The session has changed since you opened it. Compare before saving.")
+            assert "Soirée de Carol" in carol.inner_text("#compare") and "Soirée de David" in carol.inner_text("#compare")
+            assert carol.locator("#compare li").count() == 2, "Only what differs"
+            picture(carol, "share-compare-en")
+            button(carol, "Keep my version").click()
+            button(carol, "Sure?").click()
+            carol.wait_for_selector("h2:text-is('Soirée de Carol')")
+
+            # The creator is told who changed it, and can go back
+            ready(david, url)
+            open_session(david, "Soirée de Carol")
+            assert "Dernier changement par carol" in david.inner_text(".page:not(#accueil)")
+            picture(david, "share-last")
+            # Changed offline by its creator, and meanwhile by the other person: both are kept, and typing goes on in the copy
+            david.context.set_offline(True)
+            button(david, "Modifier").click()
+            david.fill("#ti", "Hors réseau")
+            david.wait_for_timeout(1700)
+            button(carol, "Edit").click()
+            carol.fill("#ti", "Encore Carol")
+            button(carol, "Save").click()
+            carol.wait_for_selector("h2:text-is('Encore Carol')")
+            david.context.set_offline(False)
+            david.wait_for_selector("text=La séance a changé entre-temps. Votre version est gardée à part.")
+            field(david, "#no").fill("Suite")
+            settled(david)
+            assert titles(david) == ["Encore Carol", "Hors réseau (copie)"], titles(david)
+            assert {s["titre"]: s["note"] for s in db(david)["seances"]} == {"Encore Carol": "", "Hors réseau (copie)": "Suite"}
+            assert david.locator("#gardees button").first.inner_text() == "Hors réseau (copie)"
+            picture(david, "share-kept")
+            button(david, "Fermer").click()
+            settled(david)
+            assert not david.locator("#gardees").count() and titles(david) == ["Encore Carol", "Hors réseau (copie)"]
+
+            # The right is removed while the other person writes: their text is not lost
+            button(carol, "Edit").click()
+            carol.fill("#ti", "Trop tard")
+            open_session(david, "Encore Carol")
+            david.click("[aria-label='Autres actions']")
+            button(david, "Partager avec un encadrant").click()
+            david.select_option("#acces .carte:has-text('carol') select", "")
+            david.wait_for_selector("text=Enregistré.")
+            button(carol, "Save").click()
+            carol.wait_for_selector("text=You can no longer change this session.")
+            button(carol, "Duplicate into my account").click()
+            go_home(carol)
+            settled(carol)
+            assert titles(carol) == ["Trop tard (copy)"] and len(db(carol)["recues"]) == 1
+
+            # Removed access: gone at the next connection. The person can also leave
+            david.locator("#acces .carte:has-text('bob') button").click()
+            button(david, "Sûr ?").click()
+            until(david, "!document.querySelector('#acces').textContent.includes('bob')")
+            bob.context.set_offline(True)
+            assert bob.locator("[data-s]").count() == 1
+            bob.context.set_offline(False)
+            ready(bob, url)
+            until(bob, "!document.querySelector('[data-s]')")
+            open_session(carol, "Encore Carol")
+            carol.click("[aria-label='More actions']")
+            button(carol, "Remove from my list").click()
+            button(carol, "Sure?").click()
+            carol.wait_for_selector("#accueil")
+            until(carol, "JSON.parse(localStorage.getItem('bassin-2')).recues.length === 0")
+
+            # Nothing stays on the phone after signing out, and a phone from before sharing starts normally
+            bob.evaluate("() => { const d = JSON.parse(localStorage.getItem('bassin-2')); for (const k of ['recues', 'invitations', 'partages', 'versions', 'gardees']) delete d[k]; localStorage.setItem('bassin-2', JSON.stringify(d)) }")
+            settled(bob)
+            assert db(bob)["recues"] == []
+
+            # A wide window: beside the list
+            api(david, "invite", {"id": next(s["id"] for s in db(david)["seances"] if s["titre"] == "Encore Carol"), "who": "carol", "edit": True})
+            wide = phone("carol", viewport={"width": 1280, "height": 800})
+            ready(wide, url)
+            button(wide, "Accepter").click()
+            wide.wait_for_selector("#accueil + .page #actions")
+            picture(wide, "share-wide")
+            button(wide, "Modifier").click()
+            wide.fill("#ti", "Autre")
+            wide.click("text=‹ Retour")
+            wide.wait_for_selector("text=Changements non enregistrés. Quitter ?")
+            button(wide, "Quitter sans enregistrer").click()
+            wide.wait_for_selector("#accueil + .page h2:text-is('Encore Carol')")
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+def change_log():
+    """The log of the changes to the shared content."""
+    url = "http://localhost:8821"
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8821", "APNEA_DECK_ACCOUNTS": "1", "APNEA_DECK_REGISTRATION": "open"}
+        server = subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        try:
+            wait_until_ready(server, url)
+            browser, errors, phone = account_phones(p, url, env, ["david", "bob"])
+            david, bob = phone("david"), phone("bob", "en-GB", color_scheme="dark")
+            rows = lambda page: page.locator("#journal .rang")
+            open_setting(david, "Journal des changements")
+            david.wait_for_selector("text=Aucun changement enregistré.")
+            # Named with a sentence about the usernames
+            go_home(david)
+            open_admin(david, "Gérer les comptes")
+            david.click("text=Nommer gestionnaire")
+            david.wait_for_selector("text=Il verra aussi l'identifiant de ceux qui ont changé les contenus communs.")
+            picture(david, "log-name")
+            david.click("button:text-is('Sûr ?')")
+            david.wait_for_selector("text=Retirer le rôle de gestionnaire")
+
+            step = {"id": "e1", "nom": "Ensemble", "cat": "Statique", "min": 10, "lignes": ["Calme", "! Un encadrant par binôme"], "ch": None, "net": 1, "pour": "statique"}
+            template = {"id": "m1", "titre": "Soirée", "note": "", "debut": "20:00", "fin": "21:00", "net": 1, "disc": "statique", "ex": [step]}
+            done = lambda page, action, body: (lambda r: r[1] if r[0] == 200 else (_ for _ in ()).throw(AssertionError(r)))(api(page, action, body))
+            done(david, "shared", {"action": "add", "kind": "biblio", "id": "e1", "item": step})
+            done(david, "shared", {"action": "add", "kind": "modeles", "id": "m1", "item": template})
+            done(david, "shared", {"action": "add", "kind": "cyclesmodeles", "id": "c1", "item": {"id": "c1", "titre": "Hiver", "but": "Progresser", "seances": [template]}})
+            done(bob, "template", {"id": "cycle-1", "hidden": True})
+            done(bob, "template", {"id": "modele-1", "hidden": True})
+            done(bob, "exercise", {"id": "type-5", "deleted": True})
+            done(bob, "goalstext", {"fr": "", "en": None})
+            done(bob, "level", {"code": "AP", "level": {"dist": 60, "autres": "Calme"}})
+            # Through the page: the safety page
+            ready(bob, url)
+            open_setting(bob, "Safety page")
+            bob.locator("#sc-en-avant").fill("No hyperventilation\nSlowly")
+            bob.click("button:text-is('Save')")
+            bob.click("text=Confirm these safety instructions")
+            bob.wait_for_selector("text=Texts saved.")
+
+            ready(david, url)
+            open_setting(david, "Journal des changements")
+            david.wait_for_selector("#journal .rang")
+            assert rows(david).count() == 9
+            assert "bob, Modifié, Page sécurité" in rows(david).first.inner_text() and "Sécurité" in rows(david).first.inner_text()
+            picture(david, "log-list")
+            for i in range(9):
+                rows(david).nth(i).click()
+                david.wait_for_selector("#entree > *")
+                picture(david, f"log-entry-{i}")
+                david.click("text=/^‹ /")
+                david.wait_for_selector("#journal .rang")
+            rows(david).first.click()
+            david.wait_for_selector("#jsafety")
+            text = david.inner_text("#entree")
+            assert "Avant l'apnée : Slowly" in text.replace("\u00a0", " ") and "No hyperventilation" in text, text
+            david.click("text=/^‹ /")
+            david.check("#jsecu")
+            until(david, "document.querySelectorAll('#journal .rang').length === 5")
+            # English, and more than one page
+            for i in range(30):
+                done(david, "level", {"code": "AC", "level": {"dist": 100 + i}})
+            ready(bob, url)
+            open_setting(bob, "Log of changes")
+            bob.wait_for_selector("#journal .rang")
+            assert rows(bob).count() == 30 and "david, Changed, Goals by level" in rows(bob).first.inner_text()
+            bob.click("text=Show more")
+            until(bob, "document.querySelectorAll('#journal .rang').length === 39")
+            bob.click("#journal .rang:has-text('Hiver')")
+            bob.wait_for_selector("#jsafety")
+            assert "Soirée, Ensemble: Un encadrant par binôme" in bob.inner_text("#jsafety")
+            picture(bob, "log-entry-en")
+            bob.click("text=/^‹ /")
+            bob.wait_for_selector("#journal .rang")
+            assert rows(bob).count() == 39, "What was loaded is still there"
+            # Without a network, and without the role
+            bob.context.set_offline(True)
+            bob.check("#jsecu")
+            bob.wait_for_selector("text=Not possible right now")
+            bob.context.set_offline(False)
+            done(david, "dismiss", {"name": "bob"})
+            ready(bob, url)
+            open_settings(bob)
+            assert not bob.locator("text=Log of changes").count()
+            assert not errors, errors
+            browser.close()
+        finally:
+            server.kill()
+            server.wait()
+
+
+TESTS = [shared_sessions, change_log, cycle_templates, suggested_session, use_count, favourites, installation, text_size, sharing, planning, student_display, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
 
 
 def main():

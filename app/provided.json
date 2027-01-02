@@ -74,5 +74,17 @@
   {"code": "ACEL", "nom": "Apnéiste Confirmé Eau Libre", "dist": 50, "n": 4, "m": 25, "inter": 75, "stat": 150, "prof": 20},
   {"code": "AC", "nom": "Apnéiste Confirmé Piscine", "dist": 75, "n": 4, "m": 50, "inter": 120, "stat": 180},
   {"code": "IE", "nom": "Initiateur-Entraîneur 1 et 2", "n": 3, "m": 50, "inter": 105, "stat": 60, "puis": 25, "puisT": 30, "autres": "400 m palmes, mannequin, sauvetage"}
+ ],
+ "sheet": [
+  {"language": "fr", "prerequis": ["O2", "POS", "Sac de secours", "Moyen de communication"], "aCote": [], "avant": ["Pas d'hyperventilation"], "pendant": ["Sortir avant est toujours permis", "On n'accélère pas pour finir"], "sortie": ["Appui, prise d'air qu'on garde, respiration", "Signe OK + « OK tout va bien »"], "probleme": ["Sortir de l'eau, maintien des voies aériennes", "Oxygène, DAE si besoin"], "notes": []},
+  {"language": "en", "prerequis": ["Oxygen", "Pool safety plan", "First-aid kit", "Means of communication"], "aCote": [], "avant": ["No hyperventilation"], "pendant": ["Coming up early is always allowed", "Never speed up to finish"], "sortie": ["Hold on, recovery breaths, breathe", "OK sign + “I am OK”"], "probleme": ["Get out of the water, keep the airway open", "Oxygen, AED if needed"], "notes": []}
+ ],
+ "goalsText": [
+  {"language": "fr", "text": "Objectifs de fin de formation, pas un programme du jour. Jamais d'hyperventilation, jamais sans surveillance."},
+  {"language": "en", "text": "End-of-course goals, not today's programme. Never hyperventilate, never without supervision."}
+ ],
+ "cycles": [
+  {"id": "cycle-1", "fr": {"titre": "Relaxation et statique"}, "en": {"titre": "Relaxation and static"}},
+  {"id": "cycle-2", "fr": {"titre": "Technique et dynamique"}, "en": {"titre": "Technique and dynamic"}}
  ]
 }
