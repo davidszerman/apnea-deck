@@ -4,6 +4,8 @@ What changed in each version. Every pull request adds its changes under “Unrel
 
 ## Unreleased
 
+## 1.7.2
+
 **Before updating: back up the `data` folder.** The database gets one more column and nine more tables at startup, and what the administrators share leaves their account. Going back to an earlier version hides it, and the backup brings it back. Sessions shared with other accounts would be private to their creator again. Reload the page on each phone.
 
 ### Added
