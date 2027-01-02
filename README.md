@@ -8,7 +8,7 @@ A poolside companion for freediving instructors: plan a pool session, run it fro
 
 **[Try the demo](https://davidszerman.github.io/apnea-deck/)**, in English, with fictitious sessions. Everything stays in your browser, and your changes are erased every day at 1 am, Paris time. Do not enter names or health information.
 
-It runs without a server, so it does not show accounts, public sessions or earlier versions.
+It runs without a server, so it does not show accounts, public sessions, earlier versions or the student display on another screen.
 
 ## Screenshots
 
@@ -31,6 +31,7 @@ The programme page of the printed sheet, which is followed by the safety page:
 - **Session planning**: static or dynamic session, start and end times, automatic timing of each phase, instructor name.
 - **Schedule and history**: give a session an optional date, see what is coming up and what has been done. A finished session is marked as done.
 - **Poolside mode**: large display, current phase, and how far ahead or behind schedule you are. Any step can be skipped.
+- **Student display**: the exercise, its safety instructions and the timer in very large type, on the same device or on a tablet that scans a QR code. It controls nothing, and removes the timer when the link with the phone is lost or an incident is reported.
 - **Catching up a delay**: from 5 minutes late, the app suggests what to shorten or skip, and a tap can be undone. Warm-ups, recoveries, introductions, conclusions and the sets of a timer are never touched.
 - **Timers**: fixed departures, distances for dynamic, recoveries in time or in counted breaths, sets with their own duration and recovery for each breath-hold, alternating buddy pairs, free timer, and breaks.
 - **Static table**: fill a series from a breath-hold and a recovery that gets shorter, in time or in breaths. Its safety instructions are added and can be changed. A very short recovery has to be confirmed: this threshold is a choice of the app, not a federation rule.
@@ -86,6 +87,8 @@ Apnea Deck is an organisation tool. It does not monitor divers and does not repl
 - Self-hosted with Docker. No third-party service, no tracking. There are two exceptions. The “Google Calendar” button, when tapped, sends the title, the times and the programme of the session to Google. The [Claude connector](#claude-connector), off by default, lets Claude read the content of an account whose owner has allowed it.
 
 **There is no login by default.** Anyone who can reach the address can read and edit the sessions. If that is not what you want, turn on [accounts](#accounts) or put the app behind an authenticating reverse proxy.
+
+The student display on another screen goes through your server. The phone sends the current step every 2 seconds: the exercise, its safety instructions and the timer, never the title, the names, the group or the notes. It is kept in memory only, and erased at the end of the session or after 10 minutes without news. The link holds a random code, and whoever has it can watch but not change anything.
 
 When the same session is edited on two devices, the last version sent wins. The server keeps the 20 previous versions, and the app can restore them. A version is saved at each pause in the changes. A deleted item can be recovered too: by its owner with accounts, by anyone who can reach the address without them.
 

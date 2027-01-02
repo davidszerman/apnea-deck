@@ -64,6 +64,103 @@ class ServerCase(unittest.TestCase):
         self.start(**settings)
 
 
+class DisplayTest(ServerCase):
+    STATE = {"lang": "fr", "name": "Sets", "safety": ["Calm"], "left": 60}
+
+    def post(self, action, body, headers=HEADER):
+        status, answer = self.request("POST", "/api/display/" + action, body, headers)
+        return status, json.loads(answer)
+
+    def send(self, key, n=1, state=None, sent=None, clock="a"):
+        return self.post("send", {"key": key, "n": n, "sent": int(time.time() * 1000) if sent is None else sent, "clock": clock, "state": state or self.STATE})[0]
+
+    def read(self, code):
+        status, answer = self.request("GET", "/api/display/" + code, headers={})
+        return json.loads(answer) if status == 200 else status
+
+    def test_display(self):
+        new = self.post("new", {})[1]
+        key, code = new["key"], new["code"]
+        unknown = self.request("GET", "/api/display/" + "0" * 32)
+        self.assertEqual(self.request("GET", "/api/display/" + code), unknown)
+        timer = {"phase": "Apnée", "rank": "", "note": "", "way": -1, "colour": "apnee", "running": True, "seconds": 12.5, "secret": "x"}
+        state = {**self.STATE, "title": "Secret", "enc": "Secret", "timer": timer}
+        self.assertEqual(self.send(key, state=state), 200)
+        shown = self.read(code)
+        self.assertLess(shown["age"], 2)
+        self.assertEqual(shown["state"], {"lang": "fr", "name": "Sets", "safety": ["Calm"], "timer": {k: v for k, v in timer.items() if k != "secret"}})
+        self.assertEqual(self.send(key, 2, {**self.STATE, "incident": True}), 200)
+        self.assertEqual(self.read(code)["state"], {"lang": "fr", "incident": True}, "Nothing else with an incident")
+        # An older message that arrives late changes nothing
+        self.assertEqual(self.send(key, 1), 200)
+        self.assertIn("incident", self.read(code)["state"])
+        # The code of the link cannot change the display
+        self.assertEqual(self.send(code, 9), 200, "It is the key of another display")
+        self.assertIn("incident", self.read(code)["state"])
+        self.assertEqual(self.post("stop", {"key": code})[0], 200)
+        self.assertIn("incident", self.read(code)["state"])
+        # The same link works again after a restart. Nothing was stored
+        self.restart()
+        self.assertEqual(self.read(code), 404)
+        self.assertEqual(self.send(key, 3), 200)
+        self.assertEqual(self.read(code)["state"], self.STATE)
+        self.assertEqual(self.post("stop", {"key": key})[0], 200)
+        self.assertEqual(self.request("GET", "/api/display/" + code), unknown)
+        self.assertEqual(self.send(key, 4), 410, "A late message does not open it again")
+        self.assertEqual(self.read(code), 404)
+
+    def test_late_message(self):
+        new = self.post("new", {})[1]
+        now = int(time.time() * 1000) - 3_600_000
+        self.send(new["key"], 1, sent=now)
+        self.assertLess(self.read(new["code"])["age"], 2, "The clock of the phone may be wrong")
+        self.send(new["key"], 2, sent=now - 9000)
+        self.assertGreater(self.read(new["code"])["age"], 8, "Held by the network for 9 seconds")
+        self.send(new["key"], 3, sent=now - 9000, clock="b")
+        self.assertLess(self.read(new["code"])["age"], 2, "The phone woke up with another clock")
+
+    def test_refused(self):
+        key = self.post("new", {})[1]["key"]
+        self.assertEqual(self.post("new", {}, {})[0], 403)
+        timer = {"phase": "", "rank": "", "note": "", "way": 1, "colour": "", "running": True, "seconds": 1}
+        for state in ({}, [], "x", {**self.STATE, "name": 1}, {**self.STATE, "safety": "x"}, {**self.STATE, "safety": [1]}, {**self.STATE, "safety": [""] * 101},
+                      {**self.STATE, "left": "1"}, {**self.STATE, "left": 1e9}, {**self.STATE, "timer": {**timer, "way": 2}}, {**self.STATE, "timer": {**timer, "colour": "red"}},
+                      {**self.STATE, "timer": {**timer, "seconds": True}}, {**self.STATE, "timer": {"way": 1}}):
+            self.assertEqual(self.post("send", {"key": key, "n": 1, "sent": 1, "clock": "a", "state": state})[0], 400, state)
+        for change in ({"key": "x"}, {"key": None}, {"n": "1"}, {"n": True}, {"sent": -1}, {"clock": 1}):
+            self.assertEqual(self.post("send", {"key": key, "n": 1, "sent": 1, "clock": "a", "state": self.STATE, **change})[0], 400, change)
+        self.assertEqual(self.post("send", b"{")[0], 400)
+        self.assertEqual(self.send(key, state={**self.STATE, "safety": ["x" * 1900] * 12}), 413)
+
+    def test_limits(self):
+        for accounts in ("", "1"):
+            self.restart(APNEA_DECK_ACCOUNTS=accounts)
+            displays = [self.post("new", {})[1] for _ in range(21)]
+            self.assertEqual([self.send(d["key"]) for d in displays], [200] * 20 + [429])
+            self.assertEqual(self.read(displays[0]["code"])["state"], self.STATE, "Nobody loses their display to a stranger")
+            self.post("stop", {"key": displays[5]["key"]})
+            self.assertEqual(self.send(displays[20]["key"]), 200, "An ended one leaves its place")
+
+    def test_erased_without_news(self):
+        script = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import server
+state = {"lang": "fr", "name": "a", "safety": [], "left": 1}
+def send(key, account):
+    server.display_request("send", {"key": key, "n": 1, "sent": 1, "clock": "a", "state": state}, account)
+new = [server.display_request("new", {}, None) for _ in range(5)]
+for d in new[:4]:
+    send(d["key"], {"id": 7})
+assert [bool(server.read_display(d["code"])) for d in new[:4]] == [False, True, True, True], "The oldest of the account"
+send(new[4]["key"], {"id": 8})
+for display in server.displays.values():
+    display["seen"] -= 601
+assert server.read_display(new[3]["code"]) is None and not server.displays
+"""
+        subprocess.run([sys.executable, "-B", "-c", script, str(SERVER.parent)], check=True)
+
+
 class ServerTest(ServerCase):
     def test_version_of_the_page(self):
         def read():

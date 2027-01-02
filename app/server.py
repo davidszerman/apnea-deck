@@ -11,6 +11,7 @@ import threading
 import time
 import unicodedata
 import urllib.parse
+from collections import deque
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import lru_cache
@@ -98,6 +99,11 @@ SIGN_IN = {"error": "Sign in", "accounts": True, "registration": REGISTRATION, "
 # A phone keeps the list of public sessions, so its size is limited. The most recent come first.
 PUBLIC_ITEMS, PUBLIC_BYTES = 300, 600_000
 DELETED_ITEMS, DELETED_BYTES, GONE_BYTES = 100, 2_000_000, 200_000
+# Student displays: what another screen shows during a session. In memory only, never in the database.
+# After DISPLAY_SECONDS without news from the phone, a display is erased. "owner" is an account, or None for everyone without one.
+DISPLAY_SECONDS, DISPLAY_BYTES, DISPLAY_LINES = 600, 20_000, 100
+DISPLAYS_ACCOUNT, DISPLAYS_OTHERS = 3, 20
+displays, displays_lock = {}, threading.Lock()
 write_lock = threading.Lock()
 hash_lock = threading.Lock()
 attempts_lock = threading.Lock()
@@ -1342,6 +1348,121 @@ def manages(account):
     return bool(account and (account["admin"] or account["manager"]))
 
 
+def display_code(key):
+    """The code of the link, made from the secret key of the phone: the students have the code, which cannot change the display.
+    Nothing has to be remembered, so the same link works again after a restart."""
+    return hashlib.sha256(b"display:" + key.encode()).hexdigest()[:32]
+
+
+def read_display_state(state):
+    """What the phone may send, and nothing else: no title, name, group, remark or reason for an incident."""
+    def words(value, longest=1000):
+        if not isinstance(value, str) or len(value) > longest:
+            raise ValueError
+        return value
+
+    def number(value):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not -1e6 < value < 1e6:
+            raise ValueError
+        return value
+
+    try:
+        result = {"lang": "en" if state["lang"] == "en" else "fr"}
+        if state.get("incident"):
+            return {**result, "incident": True}
+        lines, timer = state["safety"], state.get("timer")
+        if not isinstance(lines, list) or len(lines) > DISPLAY_LINES:
+            raise ValueError
+        result.update(name=words(state["name"]), safety=[words(x, 2000) for x in lines])
+        if timer is None:
+            return {**result, "left": number(state["left"])}
+        # way: 1 counts up, -1 counts down, 0 all the sets are done
+        if timer["way"] not in (1, -1, 0) or timer["colour"] not in ("apnee", "recup", ""):
+            raise ValueError
+        return {**result, "timer": {
+            **{k: words(timer[k]) for k in ("phase", "rank", "note")}, "way": timer["way"], "colour": timer["colour"],
+            "running": timer["running"] is True, "seconds": number(timer["seconds"])}}
+    except (KeyError, TypeError) as error:
+        raise ValueError from error
+
+
+def sweep_displays():
+    """Erase the displays without news. Called with the lock."""
+    limit = time.monotonic() - DISPLAY_SECONDS
+    for code in [c for c, d in displays.items() if d["seen"] < limit]:
+        del displays[code]
+
+
+def sweep_later():
+    """Also erase them when nobody asks for anything any more."""
+    def work():
+        with displays_lock:
+            sweep_displays()
+            if displays:
+                sweep_later()
+
+    timer = threading.Timer(DISPLAY_SECONDS / 10, work)
+    timer.daemon = True
+    timer.start()
+
+
+def display_request(action, body, account):
+    """Requests of the phone that runs the session. Each message replaces the previous one."""
+    if action == "new":
+        key = secrets.token_urlsafe(24)
+        return {"key": key, "code": display_code(key)}
+    key, now = body.get("key"), time.monotonic()
+    if not isinstance(key, str) or not re.fullmatch(r"[\w-]{32}", key, re.ASCII):
+        raise ValueError
+    code = display_code(key)
+    if action == "stop":
+        with displays_lock:
+            # Kept as ended for a while: a message that was late on the network must not open it again
+            if code in displays:
+                displays[code].update(state=None, seen=now)
+        return {"ok": True}
+    order, sent, clock = body.get("n"), body.get("sent"), body.get("clock")
+    if any(isinstance(x, bool) or not isinstance(x, int) or not 0 <= x < 2**53 for x in (order, sent)) or not isinstance(clock, str):
+        raise ValueError
+    state = read_display_state(body.get("state"))
+    with displays_lock:
+        sweep_displays()
+        display = displays.get(code)
+        if display is None:
+            owner = account and account["id"]
+            others = [c for c, d in displays.items() if d["owner"] == owner]
+            if len(others) >= (DISPLAYS_ACCOUNT if account else DISPLAYS_OTHERS):
+                # An ended one leaves its place, then the oldest of the same account. Without an account, nobody loses theirs to a stranger.
+                old = [c for c in others if displays[c]["state"] is None] or (others if account else [])
+                if not old:
+                    raise Refused(429, "Too many displays")
+                del displays[min(old, key=lambda c: displays[c]["seen"])]
+            if not displays:
+                sweep_later()
+            display = displays[code] = {"owner": owner, "state": {}, "n": -1, "clock": None, "gaps": deque(maxlen=10)}
+        elif display["state"] is None:
+            raise Refused(410, "Ended")
+        if order <= display["n"]:
+            return {"n": display["n"]}
+        # How late this message is, compared with the fastest of the last ones: the clocks of the two devices are never compared.
+        # "clock" changes when the phone wakes up, because its clock may have been set again.
+        if clock[:20] != display["clock"]:
+            display["gaps"].clear()
+            display["clock"] = clock[:20]
+        gap = now - sent / 1000
+        display["gaps"].append(gap)
+        display.update(state=state, n=order, seen=now, sent=now - (gap - min(display["gaps"])))
+    return {"n": order}
+
+
+def read_display(code):
+    """What the other screen shows, with its age in seconds, or None: unknown, ended and expired look the same."""
+    with displays_lock:
+        sweep_displays()
+        display = displays.get(code)
+        return display and display["state"] and {"age": round(time.monotonic() - display["sent"], 2), "state": display["state"]}
+
+
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "ApneaDeck"
@@ -1457,6 +1578,10 @@ class Handler(BaseHTTPRequestHandler):
             if link and ACCOUNTS:
                 session = read_shared(link[1], link[2])
                 return self.reply(200, session) if session else self.reply(404, {"error": "Not found"})
+            display = re.fullmatch(r"/api/display/([0-9a-f]{32})", path)
+            if display:
+                shown = read_display(display[1])
+                return self.reply(200, shown) if shown else self.reply(404, {"error": "Not found"})
             if path == "/api/templates" and ACCOUNTS:
                 account = self.account()
                 return self.reply(200, read_templates(manages(account)))
@@ -1580,13 +1705,16 @@ class Handler(BaseHTTPRequestHandler):
         return self.rfile.read(length)
 
     def do_POST(self):
-        """Account requests, and those of Claude."""
+        """Account requests, those of Claude and those of the student display."""
         path = urllib.parse.urlsplit(self.path).path
         if CLAUDE and path in ("/mcp", "/oauth/register", "/oauth/token"):
             return self.serve_claude(path)
         body = self.read_body()
         if body is None:
             return
+        display = re.fullmatch(r"/api/display/(new|send|stop)", path)
+        if display and self.headers.get("X-Apnea-Deck") == "1":
+            return self.change_display(display[1], body)
         action = re.fullmatch(r"/api/account/([a-z]+)", path)
         if self.headers.get("X-Apnea-Deck") != "1" or not action or not ACCOUNTS:
             return self.reply(403, {"error": "Request refused"})
@@ -1681,6 +1809,21 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(error.status, {"error": str(error)})
         except OverflowError:
             self.reply(507, {"error": "Too many items stored"})
+        except (ValueError, RecursionError):
+            self.reply(400, {"error": "Unreadable request"})
+        except Exception as error:
+            self.fail(error)
+
+    def change_display(self, action, body):
+        try:
+            if len(body) > DISPLAY_BYTES:
+                return self.reply(413, {"error": "Too large"})
+            body = json.loads(body)
+            if not isinstance(body, dict):
+                raise ValueError
+            self.reply(200, display_request(action, body, self.account() if ACCOUNTS and action == "send" else None))
+        except Refused as error:
+            self.reply(error.status, {"error": str(error)})
         except (ValueError, RecursionError):
             self.reply(400, {"error": "Unreadable request"})
         except Exception as error:

@@ -4393,6 +4393,13 @@ def demo():
             change(page)
             page.click("button:has-text('Relaxation and static 2')")
             page.click("text=Start the session")
+            # No server: the student display is only offered on this device
+            page.click("text=Student display")
+            assert not page.locator("text=On another screen").count()
+            page.click("text=On this device")
+            page.wait_for_selector("#scene .cadre")
+            page.click("text=‹ Back")
+            page.wait_for_selector("#live")
             at(page, "2027-06-12T01:10:00+02:00")
             page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
             assert data(page)["cours"]["vue"] == "live" and data(page)["moi"] == "Changed"
@@ -6808,6 +6815,172 @@ def computer():
             server.kill()
 
 
+def student_display():
+    """The display of the students, on the phone that runs the session and on another screen."""
+    url = "http://localhost:8815"
+    lost, stopped, ended = "Liaison perdue. Suivez l'encadrant.", "Exercice arrêté. Suivez les consignes de l'encadrant.", "Cet affichage est terminé."
+    with tempfile.TemporaryDirectory() as folder, sync_playwright() as p:
+        env = {**os.environ, "APNEA_DECK_DATA": folder, "APNEA_DECK_PORT": "8815"}
+        start = lambda: subprocess.Popen([sys.executable, "-B", str(SERVER)], env=env)
+        server = start()
+        try:
+            wait_until_ready(server, url)
+            browser = p.chromium.launch(args=["--no-proxy-server"])
+            errors = []
+            def device(locale, width, height, script=""):
+                page = browser.new_context(viewport={"width": width, "height": height}, locale=locale).new_page()
+                page.set_default_timeout(10000)
+                page.on("pageerror", lambda e: errors.append(str(e)))
+                page.add_init_script(script)
+                return page
+            phone = device("fr-FR", 320, 640)
+            ready(phone, url)
+            paste(phone, """# Secret title | 12:00-13:00, dynamique
+## Sets | 10
+- Ordinary line
+! Un surveillant par apnéiste
+> 3 x 1:00 récup 0:30
+## Swim | 5
+> 3 x 25 m départ 1:00
+## Breaths | 5
+> 3 x 0:20 inspirations 4
+## Talk | 5""")
+            launch(phone)
+            seconds = lambda page, selector: sum(int(x) * k for x, k in zip(page.inner_text(selector).split(":"), (60, 1)))
+            same = lambda: abs(seconds(phone, "#temps, #mtemps") - seconds(tablet, "#scene b")) <= 2
+            def shows(text, page=None):
+                until(page or tablet, "t => document.getElementById('scene').innerText.includes(t)", arg=text)
+            colour = lambda page: page.get_attribute("#scene .cadre", "data-e")
+            fits = lambda page: page.evaluate("""() => { const z = document.getElementById('scene');
+                return z.scrollHeight <= z.clientHeight + 1 && document.documentElement.scrollWidth <= innerWidth && [z, ...z.children].every(e => e.scrollWidth <= e.clientWidth + 1) }""")
+            def next_step():
+                phone.locator(".bas .fort").click()
+                if phone.locator(".bas .fort", has_text="sûr").count():
+                    phone.locator(".bas .fort").click()
+
+            # Shared by a QR code. The tablet has another language, and a clock one hour ahead
+            phone.click("text=Affichage élèves")
+            phone.click("text=Sur un autre écran")
+            phone.wait_for_selector("#qr svg")
+            share = phone.evaluate("JSON.parse(localStorage.getItem('bassin-eleves'))")
+            link = f"{url}/#eleves={share['code']}"
+            assert share["key"] not in link and share["key"] not in phone.evaluate("localStorage.getItem('bassin-2')")
+            tablet = device("en-GB", 1024, 768, "const now = Date.now; Date.now = () => now() + 36e5")
+            tablet.goto(link)
+            shows("En pause")
+            text = tablet.inner_text("body")
+            assert "Un surveillant par apnéiste" in text and "Suivez les départs donnés par l'encadrant." in text, text
+            assert "Secret" not in text and "Ordinary" not in text and not tablet.locator("button").count()
+            assert colour(tablet) == "" and tablet.evaluate("localStorage.getItem('bassin-2')") is None
+
+            # Start, pause, next set: the tablet follows
+            step_back(phone)
+            phone.click("#go")
+            until(tablet, "document.querySelector('#scene .cadre').dataset.e === 'apnee'")
+            tablet.wait_for_timeout(1200)
+            assert same() and "En pause" not in tablet.inner_text("#scene")
+            phone.click("#saut")
+            shows("Récupération")
+            assert colour(tablet) == "recup" and same()
+            phone.click("#go")
+            shows("En pause")
+            assert colour(tablet) == "" and same()
+            # The phone is reloaded: paused, still shared
+            phone.click("#go")
+            until(tablet, "!document.getElementById('scene').innerText.includes('En pause')")
+            phone.reload()
+            shows("En pause")
+            assert same()
+            # A second tab of the same browser used as the other screen does not touch the session
+            other = phone.context.new_page()
+            other.goto(link)
+            shows("En pause", other)
+            phone.click("#go")
+            shows("Récupération", other)
+            until(other, "document.querySelector('#scene .cadre').dataset.e === 'recup'")
+            other.close()
+            assert phone.inner_text("#go") == "Pause"
+
+            # Incident: nothing but the message. It goes away when the instructions are closed
+            phone.click("text=Incident")
+            shows(stopped)
+            assert not tablet.locator("#scene b").count() and "Sets" not in tablet.inner_text("#scene")
+            phone.click("text=Fermer")
+            shows("En pause")
+            phone.click("#go")
+
+            # Network lost on the phone, then on the tablet, then a restart of the server
+            for page in (phone, tablet):
+                page.context.set_offline(True)
+                shows(lost)
+                assert not tablet.locator("#scene b").count()
+                page.context.set_offline(False)
+                shows("Récupération" if page is phone else "sur 3")
+                assert same()
+            server.kill()
+            server.wait()
+            shows(lost)
+            server = start()
+            wait_until_ready(server, url)
+            shows("sur 3")
+            tablet.wait_for_timeout(1000)
+            assert same()
+            tablet.reload()
+            shows("sur 3")
+
+            # The reminders of the timer are safety instructions too. The countdown to a start stays neutral
+            next_step()
+            shows("Ne partir qu'après le signe OK du précédent, même si le chrono sonne.")
+            shows("Prochain départ dans")
+            phone.click("#go")
+            until(tablet, "!document.getElementById('scene').innerText.includes('En pause')")
+            assert colour(tablet) == ""
+            next_step()
+            shows("Respiration calme. Jamais d'hyperventilation.")
+            phone.click("#go")
+            phone.click("#saut")
+            shows("4 inspirations, puis départ")
+            next_step()
+            shows("Il reste")
+            shows("min")
+
+            # On this device, without a network: the controls stay on the normal screen
+            phone.context.set_offline(True)
+            phone.click("text=Programme")
+            phone.locator(".carte.fait >> text=Y revenir").first.click()
+            phone.locator(".carte.fait >> text=Sûr ?").first.click()
+            phone.click("#go")
+            phone.click("text=Affichage élèves")
+            phone.click("text=Sur cet appareil")
+            assert colour(phone) == "apnee" and phone.locator("#eleves button").all_inner_texts() == ["‹ Retour", "Incident"]
+            for width, height in ((320, 568), (568, 320), (390, 844), (844, 390), (768, 1024), (1024, 768)):
+                phone.set_viewport_size({"width": width, "height": height})
+                phone.wait_for_timeout(100)
+                assert fits(phone), (width, height)
+            phone.set_viewport_size({"width": 320, "height": 640})
+            phone.click("text=Incident")
+            shows(stopped, phone)
+            phone.click("text=Fermer")
+            shows("En pause", phone)
+            phone.evaluate("history.back()")
+            phone.wait_for_selector("#live")
+
+            # The end of the session closes the other screen, and a wrong code says the same thing
+            phone.context.set_offline(False)
+            shows("Sets")
+            phone.click("text=Fin")
+            phone.click("text=Sûr ?")
+            shows(ended)
+            assert phone.evaluate("localStorage.getItem('bassin-eleves')") is None
+            wrong = device("fr-FR", 390, 844)
+            wrong.goto(f"{url}/#eleves={'0' * 32}")
+            shows(ended, wrong)
+            assert not errors, errors
+        finally:
+            server.kill()
+            server.wait()
+
+
 def late_answer():
     """An answer that left the server before a change was sent does not bring the old version back."""
     url = "http://localhost:8800"
@@ -7085,7 +7258,7 @@ def claude():
             server.wait()
 
 
-TESTS = [cycle_templates, suggested_session, use_count, favourites, installation, text_size, sharing, planning, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
+TESTS = [cycle_templates, suggested_session, use_count, favourites, installation, text_size, sharing, planning, student_display, late_answer, shared, navigation, computer, accounts, mails, identity_provider, estimates, levels, goals_text, printing, sheet_details, safety_page, running_timer, incidents, dark_display, voice, cycles, cycle_of_session, earlier_versions, export_import, instructions, exam_tests, provided_exercises, provided_sessions, content_manager, get_ready, setup_time, live_screen, demo, claude]
 
 
 def main():

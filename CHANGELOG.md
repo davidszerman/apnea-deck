@@ -18,6 +18,7 @@ What changed in each version. Every pull request adds its changes under “Unrel
 - “Text size” in the settings: normal, large or very large, on each phone. The live session and the printed sheet do not change. (#109)
 - Cycle templates in the library, with two provided cycles of six sessions, “Relaxation and static” and “Technique and dynamic”. “Create this cycle” makes ordinary sessions, private and without dates. A cycle can be saved as a template, without dates, group, instructor or debriefs, and administrators and content managers can share it. (#106)
 - “Suggest a session”: a first version put together from the saved exercises, for a time slot and a theme, offline and without AI. It never goes over the time slot and never uses an exam test. Saved exercises get an optional theme. (#105)
+- Student display: during a session, the exercise, its safety instructions and the timer in very large type, on the same device or on a tablet that scans a QR code, without an account. It controls nothing and makes no sound. The timer disappears after 6 seconds without news from the phone, or when “Incident” is open, and two new safety messages send the students back to the instructor. (#104)
 
 ### Changed
 
